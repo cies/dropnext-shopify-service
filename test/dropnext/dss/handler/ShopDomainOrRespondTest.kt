@@ -5,7 +5,7 @@ import dropnext.dss.domain.ShopDomain
 import dropnext.dss.lib.json.AppJson
 import dropnext.dss.lib.ktor.installJsonContentNegotiation
 import dropnext.dss.testutil.fixture.ACME_SHOP
-import io.ktor.client.call.body
+import dropnext.dss.testutil.helper.errorMessage
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation as ClientContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.statement.HttpResponse
@@ -62,7 +62,7 @@ class ShopDomainOrRespondTest {
   fun `a value that is not a Shopify domain is a 400 naming the parameter`() = parsing("evil.com/acme.myshopify.com", plainText = false) { response ->
     assert(parsed == null)
     assert(response.status == HttpStatusCode.BadRequest)
-    assert(response.body<ApiError>().error == "Invalid shop: not a valid Shopify domain")
+    assert(response.errorMessage() == "Invalid shop: not a valid Shopify domain")
   }
 
   @Test

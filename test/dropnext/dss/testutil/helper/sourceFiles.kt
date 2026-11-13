@@ -1,7 +1,54 @@
 package dropnext.dss.testutil.helper
 
+import com.lemonappdev.konsist.api.Konsist
+import com.lemonappdev.konsist.api.container.KoScope
+import com.lemonappdev.konsist.api.declaration.KoFileDeclaration
 import java.io.File
 
+
+/**
+ * The parsed trees, built once per test JVM and shared by both architecture tests, because parsing is their
+ * most expensive part. Our sources live in `src/` and `test/` rather than `src/main/kotlin/`, which defeats
+ * Konsist's own detection. The paths stay relative: Konsist resolves them against the project root it finds.
+ */
+val srcScope: KoScope by lazy { Konsist.scopeFromDirectory("src") }
+
+val testScope: KoScope by lazy { Konsist.scopeFromDirectory("test") }
+
+/** The same trees as text, for the few rules about a call site, which Konsist does not model. */
+val srcFiles: List<KotlinSourceFile> by lazy { kotlinSourceFileTexts("src") }
+
+val testFiles: List<KotlinSourceFile> by lazy { kotlinSourceFileTexts("test") }
+
+/** Never empty: after a package rename a rule scoped to it would otherwise pass on nothing. */
+fun KoScope.filesUnder(dir: String): List<KoFileDeclaration> =
+  files
+    .filter { dir in normalizedPath(it.path) }
+    .also { require(it.isNotEmpty()) { "No Kotlin files under $dir" } }
+
+fun KoScope.filesOutside(allowList: List<String>): List<KoFileDeclaration> =
+  files.filterNot { pathContainsAllowListEntry(it.path, allowList) }
+
+/** The import names of [files] that [isForbidden] matches, as `path: import` lines. */
+fun forbiddenImports(files: List<KoFileDeclaration>, isForbidden: (String) -> Boolean): List<String> =
+  files.flatMap { file ->
+    file.imports
+      .map { it.name }
+      .filter(isForbidden)
+      .map { "${file.path}: $it" }
+  }
+
+/** An entry nothing matches any more silently exempts whatever is put there next. */
+fun staleAllowListEntries(allowLists: Map<String, List<String>>, existing: List<String>): List<String> =
+  allowLists.flatMap { (listName, entries) ->
+    entries
+      .filter { entry -> existing.none { entry in it } }
+      .map { "$listName: $it" }
+  }
+
+fun assertNoOffenders(rule: String, offenders: List<String>, remedy: String) {
+  assert(offenders.isEmpty()) { "$rule:\n" + offenders.joinToString("\n") { "  - $it" } + "\n$remedy" }
+}
 
 /** One Kotlin source file as the architecture tests see it: where it is, what it is called, what it says. */
 data class KotlinSourceFile(

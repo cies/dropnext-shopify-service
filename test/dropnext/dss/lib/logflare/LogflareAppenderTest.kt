@@ -120,7 +120,7 @@ class LogflareAppenderTest {
     FakeLogflareServer().use { server ->
       server.knownSourceName = "dss-test"
 
-      val events = shippedBy(server) { logger -> logger.info("unlabelled") }
+      val events = shippedBy(server) { logger -> logger.info("unlabeled") }
 
       val metadata = events.single()["metadata"]!!.jsonObject
       assert("service" !in metadata)

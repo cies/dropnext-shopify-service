@@ -10,7 +10,7 @@
 
   <!--
     The Logflare appender is added programmatically in `app.kt`, after the environment has been read:
-    Logback initialises long before the application knows its configuration.
+    Logback initializes long before the application knows its configuration.
   -->
 
   <!-- Quiet noisy libraries: none of them says anything at INFO, but a root moved to DEBUG while

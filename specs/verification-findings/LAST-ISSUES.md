@@ -18,7 +18,7 @@
 - **Spec:** `030` ("re-enqueue after the fix").
 - **Where:** `src/dropnext/db/sql/unsyncedShipmentsRead.kt:171-185`; `src/dropnext/workflow/shopify/recordStoreShopifyObservation.kt:122-124`.
 - **What is wrong:**
-  - Only orders with a *live* unsynced shipment are queued again. An order whose only refused work was cancelling the
+  - Only orders with a *live* unsynced shipment are queued again. An order whose only refused work was canceling the
     fulfillment of a retired shipment is not.
   - Stores that were already broken before this rollout have no flagged row, so their first install clears nothing
     and queues nothing.

@@ -94,6 +94,10 @@ fun fulfillmentsToCompare(
  * Without that, a cancel whose replacement cannot fit takes a working fulfillment away for good.
  * The demand is counted by name rather than by asking [order] which shipments are fulfilled, because [order] still
  * shows the fulfillments about to be canceled as live.
+ *
+ * All of this, with the cancel waves and the refit in the workflow, exists because Shopify's fulfillments are how the
+ * customer hears about shipping updates.
+ * If DropNext sends those updates itself instead, a changed package needs no fulfillment canceled, and this can go.
  */
 fun planCancels(
   order: Order,

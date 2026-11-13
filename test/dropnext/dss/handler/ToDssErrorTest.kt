@@ -1,10 +1,11 @@
 package dropnext.dss.handler
 
 import dropnext.dss.domain.MonolithPersistOutcome
-import dropnext.dss.domain.ShopifyRateBudget
 import dropnext.dss.lib.ktor.DssError
 import dropnext.dss.lib.ktor.toHttpStatus
 import dropnext.dss.lib.shopify.graphql.ShopifyError
+import dropnext.dss.testutil.fixture.standardBucket
+import dropnext.dss.testutil.fixture.throttledError
 import io.ktor.http.HttpStatusCode
 import kotlin.time.Duration.Companion.seconds
 import org.junit.jupiter.api.Test
@@ -56,12 +57,12 @@ class ToDssErrorTest {
 
   // ---------- throttling ----------
 
-  private val emptyBucket = ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = 0.0, restoreRate = 50.0)
+  private val emptyBucket = standardBucket(0.0)
 
   /** The wait is the shop's own refill to half its bucket: 500 points at 50 a second. */
   @Test
   fun `a throttled answer waits for the refill Shopify reported`() {
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"), rateBudget = emptyBucket)
+    val throttled = throttledError(emptyBucket)
 
     assert(throttled.toDssError() == DssError.Throttled(10.seconds))
     assert(throttled.toDssError().toHttpStatus() == HttpStatusCode.TooManyRequests)
@@ -69,7 +70,7 @@ class ToDssErrorTest {
 
   @Test
   fun `a throttled answer that reported no bucket waits ten seconds`() {
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"))
+    val throttled = throttledError()
 
     assert(throttled.toDssError() == DssError.Throttled(10.seconds))
   }
@@ -78,7 +79,7 @@ class ToDssErrorTest {
   @Test
   fun `a throttled answer never waits less than a second`() {
     val refilled = emptyBucket.copy(currentlyAvailable = 1000.0)
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"), rateBudget = refilled)
+    val throttled = throttledError(refilled)
 
     assert(throttled.toDssError() == DssError.Throttled(1.seconds))
   }
@@ -90,9 +91,7 @@ class ToDssErrorTest {
   @Test
   fun `a throttled answer waits until the bucket holds the query's requested cost`() {
     val aboveTheFloor = emptyBucket.copy(currentlyAvailable = 600.0)
-    val throttled = ShopifyError.GraphqlError(
-      "Throttled", codes = listOf("THROTTLED"), rateBudget = aboveTheFloor, requestedCost = 800,
-    )
+    val throttled = throttledError(rateBudget = aboveTheFloor, requestedCost = 800)
 
     assert(throttled.toDssError() == DssError.Throttled(4.seconds))
   }
@@ -101,7 +100,7 @@ class ToDssErrorTest {
   @Test
   fun `a throttled answer for a cheap query still waits for the floor`() {
     val low = emptyBucket.copy(currentlyAvailable = 100.0)
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"), rateBudget = low, requestedCost = 150)
+    val throttled = throttledError(rateBudget = low, requestedCost = 150)
 
     assert(throttled.toDssError() == DssError.Throttled(8.seconds))
   }

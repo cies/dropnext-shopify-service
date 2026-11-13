@@ -43,59 +43,15 @@ class StartWarmUpTest {
     }
   }
 
-  /**
-   * What nothing waits on runs after the gate is open, so it can never keep a task out of rotation, and on the trace id
-   * the warm-up's own lines carry, so a start's lines are still found together.
-   */
+  /** Minted here rather than by a request, so a start's lines can be told apart from a request's. */
   @Test
-  fun `the after-ready step runs once the gate is open, on the warm-up's trace id`() {
-    val readiness = Readiness()
+  fun `the warm-up is handed a trace id of its own`() {
     val warmUpTraceId = CompletableDeferred<String>()
-    val afterReadyTraceId = CompletableDeferred<String>()
-    val readyWhenItStarted = CompletableDeferred<Boolean>()
-    val warmUp = WarmUp(
-      5.seconds,
-      afterReady = { traceId ->
-        readyWhenItStarted.complete(readiness.isReady)
-        afterReadyTraceId.complete(traceId)
-      },
-    ) { _, traceId ->
-      warmUpTraceId.complete(traceId)
-      WarmUpVerdict.TakeTraffic
-    }
-    startingWarmUp(readiness, warmUp) {
-      assert(awaitUntil { afterReadyTraceId.isCompleted })
-      assert(readyWhenItStarted.await())
-      assert(afterReadyTraceId.await() == warmUpTraceId.await())
+    val warmUp = WarmUp(5.seconds) { _, traceId -> warmUpTraceId.complete(traceId); WarmUpVerdict.TakeTraffic }
+    startingWarmUp(Readiness(), warmUp) {
+      assert(awaitUntil { warmUpTraceId.isCompleted })
       assert(warmUpTraceId.await().startsWith("warmup-"))
     }
-  }
-
-  /** An after-ready step that never ends is not something the gate waits for. */
-  @Test
-  fun `an after-ready step that hangs leaves the service ready`() {
-    val readiness = Readiness()
-    val entered = CompletableDeferred<Unit>()
-    val warmUp = WarmUp(5.seconds, afterReady = { entered.complete(Unit); awaitCancellation() }) { _, _ -> WarmUpVerdict.TakeTraffic }
-    startingWarmUp(readiness, warmUp) {
-      assert(awaitUntil { entered.isCompleted })
-      assert(readiness.isReady)
-    }
-  }
-
-  /** A task that is about to exit has nothing to report on. */
-  @Test
-  fun `a warm-up that refuses traffic never runs the after-ready step`() {
-    val readiness = Readiness()
-    val refusals = CopyOnWriteArrayList<String>()
-    val ranAfterReady = CompletableDeferred<Unit>()
-    val warmUp = WarmUp(5.seconds, refuseTraffic = { refusals += it }, afterReady = { ranAfterReady.complete(Unit) }) { _, _ ->
-      WarmUpVerdict.RefuseTraffic("Shared secret rejected: DSS_TO_MONOLITH_API_KEY.")
-    }
-    startingWarmUp(readiness, warmUp) {
-      assert(awaitUntil { refusals.isNotEmpty() })
-    }
-    assert(!ranAfterReady.isCompleted)
   }
 
   /** A wrong shared secret never reaches the load balancer's rotation: the gate stays shut and the process is ended. */

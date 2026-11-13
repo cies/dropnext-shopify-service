@@ -21,6 +21,7 @@ import dropnext.dss.testutil.fixture.minimalOrder
 import dropnext.dss.testutil.fixture.orderWithFoQuantities
 import dropnext.dss.testutil.fixture.orderWithTwoVariantFulfillmentOrders
 import dropnext.dss.testutil.fixture.shipment
+import dropnext.dss.testutil.fixture.syncRequest
 import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
 import dropnext.dss.testutil.helper.MutableTimeSource
 import dropnext.dss.testutil.helper.capturingLogs
@@ -67,7 +68,7 @@ class SyncShopifyShipmentsToFulfillmentsTest {
   @Test
   fun `a shipment that does not fit sends nothing to Shopify and the run succeeds`() = runBlocking {
     val fake = FakeShopifyGraphqlService().apply { orderForDssResult = Success(minimalOrder()) }
-    val report = syncShopifyShipmentsToFulfillments(fake, syncRequest(quantity = 99)).successValue()
+    val report = syncShopifyShipmentsToFulfillments(fake, syncRequest(listOf(shipment(quantity = 99)))).successValue()
     assert(report.shipments == listOf(ShipmentSync("1Z999", ShipmentSyncStatus.Skipped(SkipReason.NO_ROOM))))
     assert(fake.cancelFulfillmentCalls.isEmpty())
     assert(fake.createFulfillmentCalls.isEmpty())
@@ -876,16 +877,6 @@ class SyncShopifyShipmentsToFulfillmentsTest {
   /** The created ids as the wire carries them; `successValue()` names the failure when the run was not a success. */
   private fun Result<ShipmentSyncReport, StoppedShipmentSync>.createdIds(): List<Long> =
     successValue().createdFulfillmentIds.map { it.value }
-
-  private fun syncRequest(
-    quantity: Int = 1,
-    shipments: List<Shipment> = listOf(shipment(quantity = quantity)),
-  ): SyncShipmentsWithFulfillmentsRequest =
-    SyncShipmentsWithFulfillmentsRequest(
-      shopifySubdomain = "acme",
-      shopifyOrderId = 1001L,
-      shipments = shipments,
-    )
 
   private fun twoShipmentsOfOneUnit(): List<Shipment> = listOf(
     shipment(tracking = "TRK-1", variantId = 101L, quantity = 1),

@@ -20,7 +20,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * The rule the two durations encode: past [budget] a delivery that has changed nothing is cancelled at once, because
  * nothing is lost and the redelivery asks again; a delivery whose monolith write is already on the wire is given
- * [writeGrace] more, because cancelling it would throw away what the monolith may just have committed. The token
+ * [writeGrace] more, because canceling it would throw away what the monolith may just have committed. The token
  * lookup behind a delivery goes through the store's own service and never counts as a write.
  *
  * Its own function rather than a private method of [ShopifyWebhookHandlers] so that the policy can be driven directly
@@ -44,7 +44,7 @@ internal suspend fun mirrorWithinBudget(
 
 /**
  * One delivery's view of the monolith, noting when the delivery starts changing it: from then on the budget waits out
- * the write grace before cancelling. The token lookup goes through the token store's own service and never counts.
+ * the write grace before canceling. The token lookup goes through the token store's own service and never counts.
  */
 private class WriteTrackingMonolithService(private val delegate: MonolithService) : MonolithService by delegate {
   @Volatile

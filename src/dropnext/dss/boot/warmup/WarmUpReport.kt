@@ -2,12 +2,10 @@ package dropnext.dss.boot.warmup
 
 
 /**
- * What the warm-up came to, one outcome per step, in the two parts it runs in: the outbound calls, and the requests
- * the service sent itself so the inbound pipeline ran once. Two of the steps are checks: that the monolith accepts
- * `DSS_TO_MONOLITH_API_KEY`, and that our bearer provider accepts the `MONOLITH_TO_DSS_API_KEY` it was configured with.
- * What they find decides whether the task takes traffic ([verdict]). The second proves our own wiring only: the DSS
- * cannot see the value the monolith holds, so a monolith with another key is not caught at startup. The rest only
- * explains the two log lines the warm-up leaves, one per part.
+ * What the warm-up came to, one outcome per step, in the two parts it runs in: the outbound call, and the request
+ * the service sent itself so the inbound pipeline ran once. The outbound step is also a check, that the monolith
+ * accepts `DSS_TO_MONOLITH_API_KEY`, and what it finds decides whether the task takes traffic ([verdict]).
+ * The rest only explains the two log lines the warm-up leaves, one per part.
  */
 data class WarmUpReport(val outbound: WarmUpOutboundReport, val inbound: WarmUpInboundReport) {
   val anyFailed: Boolean get() = outbound.anyFailed || inbound.anyFailed
@@ -18,16 +16,12 @@ data class WarmUpReport(val outbound: WarmUpOutboundReport, val inbound: WarmUpI
    * down must not stop the service from serving the shops whose tokens it already holds.
    */
   val verdict: WarmUpVerdict
-    get() {
-      val rejectedKeys = buildList {
-        if (outbound.monolithAcceptsOurKey is WarmUpStepOutcome.Rejected) add("DSS_TO_MONOLITH_API_KEY (the monolith answered 401)")
-        if (inbound.bearerProviderWiring is WarmUpStepOutcome.Rejected) {
-          add("MONOLITH_TO_DSS_API_KEY (our own bearer provider refused the value it was configured with)")
-        }
+    get() =
+      if (outbound.monolithAcceptsOurKey is WarmUpStepOutcome.Rejected) {
+        WarmUpVerdict.RefuseTraffic("Shared secret rejected: DSS_TO_MONOLITH_API_KEY (the monolith answered 401).")
+      } else {
+        WarmUpVerdict.TakeTraffic
       }
-      if (rejectedKeys.isEmpty()) return WarmUpVerdict.TakeTraffic
-      return WarmUpVerdict.RefuseTraffic("Shared secret rejected: ${rejectedKeys.joinToString(" and ")}.")
-    }
 }
 
 data class WarmUpOutboundReport(
@@ -39,11 +33,10 @@ data class WarmUpOutboundReport(
 }
 
 data class WarmUpInboundReport(
-  val bearerProviderWiring: WarmUpStepOutcome,
   val webhook: WarmUpStepOutcome,
   val tookMillis: Long,
 ) {
-  val anyFailed: Boolean get() = listOf(bearerProviderWiring, webhook).any { it.isFailure }
+  val anyFailed: Boolean get() = webhook.isFailure
 }
 
 sealed interface WarmUpStepOutcome {

@@ -1,5 +1,6 @@
 package dropnext.dss.lib.shopify.graphql
 
+import dropnext.dss.testutil.fixture.throttledError
 import kotlin.time.Duration.Companion.seconds
 import org.junit.jupiter.api.Test
 
@@ -9,7 +10,7 @@ class ShopifyGraphqlServiceTest {
 
   @Test
   fun `throttling and Shopify's internal errors are retryable Graphql errors`() {
-    assert(ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED")).isRetryable)
+    assert(throttledError().isRetryable)
     assert(ShopifyError.GraphqlError("Internal error", codes = listOf("INTERNAL_SERVER_ERROR")).isRetryable)
   }
 
@@ -58,7 +59,7 @@ class ShopifyGraphqlServiceTest {
     assert(ShopifyError.TokenRejected(401).needsHumanAction)
     assert(ShopifyError.Truncated("product.variants", 100).needsHumanAction)
     assert(!ShopifyError.Network("connection reset").needsHumanAction)
-    assert(!ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED")).needsHumanAction)
+    assert(!throttledError().needsHumanAction)
   }
 
   @Test

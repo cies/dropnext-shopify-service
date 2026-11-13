@@ -49,8 +49,10 @@ private suspend fun ShopifyGraphqlService.send(mutation: ShopifyMutation): Shopi
 
     is ShopifyMutation.FulfillmentCreate -> {
       val tracking = FulfillmentTracking(
-        company = mutation.carrier,
-        number = mutation.trackingNumber,
+        company = mutation.trackingCompany,
+        // Trimmed here, not in the plan, which keeps the number as the monolith sent it to key its report.
+        // Every comparison trims it, and Shopify builds its tracking link from the number as sent.
+        number = mutation.trackingNumber.trim(),
         url = mutation.trackingUrl,
       )
       when (val created = createFulfillment(mutation.lineItems, tracking, mutation.notifyCustomer)) {

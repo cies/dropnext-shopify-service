@@ -10,7 +10,6 @@ import dropnext.dss.domain.ShopifyAdminToken
 import dropnext.dss.domain.ShopifyProductId
 import dropnext.dss.domain.ShopifyShopId
 import dropnext.dss.domain.StoreId
-import kotlinx.serialization.json.JsonObject
 
 
 /** Outbound calls to the main backend (monolith). Path constants in [OutBoundMonolithPaths]. */
@@ -45,12 +44,6 @@ interface MonolithService {
    * the monolith can flag it and tell the retailer. A store the monolith does not know is a `404` [MonolithError.Rejected].
    */
   suspend fun postShopifyAccessProblem(request: ShopifyAccessProblemRequest): MonolithResult<ShopifyAccessProblemResponse>
-
-  /**
-   * `GET` to [OutBoundMonolithDocumentPaths.openApiJson] — the document the checked-in contract copy was taken from,
-   * for the startup comparison. A body that is not a JSON object is [MonolithError.Undecodable].
-   */
-  suspend fun getOpenApiDocument(): MonolithResult<JsonObject>
 }
 
 /** What every [MonolithService] call returns. */

@@ -9,6 +9,7 @@ import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.webhook.ShopifyWebhookTopic
 import dropnext.dss.testutil.fake.FakeShopifyGraphqlService
 import dropnext.dss.testutil.fixture.ACME_SHOP
+import dropnext.dss.testutil.fixture.throttledError
 import dropnext.dss.testutil.fixture.webhookSubscriptionStatus
 import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
 import dropnext.dss.testutil.helper.capturingLogs
@@ -628,7 +629,7 @@ class RegisterShopifyWebhooksTest {
 
   /** Throttling is what a scan realistically fails with, and it is retryable, so the caller may ask again. */
   private fun stubScanThrottled() {
-    shopify.webhookSubscriptionsResult = Failure(ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED")))
+    shopify.webhookSubscriptionsResult = Failure(throttledError())
   }
 
   private fun stubRegisterOk() {

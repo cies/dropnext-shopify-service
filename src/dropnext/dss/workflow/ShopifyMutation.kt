@@ -14,7 +14,7 @@ sealed interface ShopifyMutation {
   ) : ShopifyMutation
 
   /**
-   * [carrier] and [trackingUrl] are forwarded from the shipment payload when present.
+   * [trackingCompany] and [trackingUrl] are forwarded from the shipment payload when present.
    *
    * [notifyCustomer] has Shopify send its shipping email: `true` when the order has never carried [trackingNumber], in
    * any fulfillment status, so the customer hears of every new package once and of a re-created one not again.
@@ -22,7 +22,7 @@ sealed interface ShopifyMutation {
   data class FulfillmentCreate(
     val lineItems: List<FulfillmentLine>,
     val trackingNumber: String,
-    val carrier: String?,
+    val trackingCompany: String?,
     val trackingUrl: String?,
     val notifyCustomer: Boolean,
   ) : ShopifyMutation

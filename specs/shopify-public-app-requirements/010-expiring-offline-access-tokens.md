@@ -58,7 +58,7 @@ spec is picked up, the feature is recent):
 
 The retiring rule decides the design. The DSS runs as one task, but two side by side during every deploy, and each
 caches tokens on its own. Two refreshes of one shop's token that overlap retire each other's result, so the refresh
-needs a single owner that serialises it.
+needs a single owner that serializes it.
 
 
 ## What changes

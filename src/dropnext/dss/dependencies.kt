@@ -7,7 +7,6 @@ import dropnext.dss.boot.warmup.WARM_UP_BUDGET
 import dropnext.dss.boot.warmup.WarmUp
 import dropnext.dss.boot.warmup.WarmUpLoopbackService
 import dropnext.dss.boot.warmup.exitRefusingTraffic
-import dropnext.dss.boot.warmup.reportContractDrift
 import dropnext.dss.boot.warmup.warmUpBeforeTakingTraffic
 import dropnext.dss.handler.DiagnosticsHandlers
 import dropnext.dss.handler.MAX_CONCURRENT_MIRRORS
@@ -161,7 +160,6 @@ fun dssDependencies(
   warmUpLoopback: WarmUpLoopbackService = HttpWarmUpLoopbackService(
     httpClient = httpClient,
     port = config.serverPort,
-    monolithToDssApiKey = config.monolithToDssApiKey,
     hmacVerifier = shopifyHmacVerifierService,
   ),
 ): DssDependencies = DssDependencies(
@@ -210,12 +208,10 @@ fun dssDependencies(
   // The workflow keeps its own deadline and reports the steps it had to cut short or skip; the module's bound, a
   // second later, is the backstop for a step that ignores its cancellation. The monolith is asked through the
   // webhook service (one retry), so a monolith that is down costs the first step ~10.5 s and the rest still runs.
-  // A shared secret the other side refuses ends the process instead of opening the gate. The contract drift check
-  // decides nothing, so it runs once the gate is open, bounded by the client's timeout rather than by the budget.
+  // A shared secret the monolith refuses ends the process instead of opening the gate.
   warmUp = WarmUp(
     budget = WARM_UP_BUDGET + 1.seconds,
     refuseTraffic = ::exitRefusingTraffic,
-    afterReady = { traceId -> reportContractDrift(webhookMonolithService, traceId) },
   ) { serverBound, traceId ->
     warmUpBeforeTakingTraffic(
       monolith = webhookMonolithService,

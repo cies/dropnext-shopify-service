@@ -3,22 +3,18 @@ package dropnext.dss.handler
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.boot.config.DssMode
-import dropnext.dss.contract.ApiError
 import dropnext.dss.contract.FetchProductsRequest
 import dropnext.dss.contract.FetchProductsResponse
 import dropnext.dss.contract.FulfillmentCancellationEntry
 import dropnext.dss.contract.FulfillmentCancellationOutcome
-import dropnext.dss.contract.ShipmentLineItem
 import dropnext.dss.contract.ShipmentSkipReason
 import dropnext.dss.contract.ShipmentSyncEntry
 import dropnext.dss.contract.ShipmentSyncOutcome
 import dropnext.dss.contract.ShopCatalogResponse
 import dropnext.dss.contract.ShopifyAccessProblemKind
 import dropnext.dss.contract.SyncShipmentsWithFulfillmentsFailure
-import dropnext.dss.contract.SyncShipmentsWithFulfillmentsRequest
 import dropnext.dss.contract.SyncShipmentsWithFulfillmentsResponse
 import dropnext.dss.contract.ThrottledError
-import dropnext.dss.contract.TrackingUpdateRequest
 import dropnext.dss.contract.TrackingUpdateResponse
 import dropnext.dss.contract.UpdateStoreApiKeyRequest
 import dropnext.dss.contract.UpdateStoreApiKeyResponse
@@ -46,7 +42,6 @@ import dropnext.dss.lib.slf4j.SHOP_MDC_KEY
 import dropnext.dss.path.Paths
 import dropnext.dss.testutil.fake.FakeMonolithService
 import dropnext.dss.testutil.fake.FakeShopifyGraphqlService
-import dropnext.dss.testutil.fake.FakeShopifyGraphqlServiceFactory
 import dropnext.dss.testutil.fixture.ACME_SHOP
 import dropnext.dss.testutil.fixture.FULFILLMENT_ORDERS_SCOPE
 import dropnext.dss.testutil.fixture.fulfillment
@@ -57,26 +52,27 @@ import dropnext.dss.testutil.fixture.orderWithFulfillments
 import dropnext.dss.testutil.fixture.orderWithTwoVariantFulfillmentOrders
 import dropnext.dss.testutil.fixture.sampleProduct
 import dropnext.dss.testutil.fixture.shipment
+import dropnext.dss.testutil.fixture.standardBucket
+import dropnext.dss.testutil.fixture.syncRequest
 import dropnext.dss.testutil.fixture.testConfig
 import dropnext.dss.testutil.fixture.testDependencies
+import dropnext.dss.testutil.fixture.throttledError
+import dropnext.dss.testutil.fixture.trackingUpdateRequest
 import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
 import dropnext.dss.testutil.helper.MutableTimeSource
 import dropnext.dss.testutil.helper.capturingLogs
+import dropnext.dss.testutil.helper.errorMessage
 import dropnext.dss.testutil.helper.mdcOf
+import dropnext.dss.testutil.helper.postJson
+import dropnext.dss.testutil.helper.putJson
 import dropnext.dss.testutil.helper.withDssApp
 import dropnext.dss.workflow.SHIPMENT_SYNC_BUDGET
 import dropnext.graphql.generated.enums.FulfillmentEventStatus
 import dropnext.graphql.generated.enums.FulfillmentStatus
 import io.ktor.client.call.body
 import io.ktor.client.request.get
-import io.ktor.client.request.post
-import io.ktor.client.request.put
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
-import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.contentType
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -103,10 +99,7 @@ class MonolithWebhookHandlersTest {
   @Test
   fun `sync-shipments returns 401 when internal secret is required and not provided`() {
     withDssApp(testDependencies()) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.Unauthorized)
       assert(r.headers["WWW-Authenticate"] == "Bearer realm=dss-internal")
     }
@@ -117,20 +110,14 @@ class MonolithWebhookHandlersTest {
   /** The shop is parsed by the handler, not by a validator, so each route proves its own parse. */
   @Test
   fun `sync-shipments returns 400 for invalid shopify_subdomain`() = withDssApp(testDependencies(), authenticateAsMonolith = true) { client ->
-    val r = client.post(Paths.syncShipmentsWithFulfillments) {
-      contentType(ContentType.Application.Json)
-      setBody(validSyncRequest().copy(shopifySubdomain = "!!invalid!!"))
-    }
+    val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest().copy(shopifySubdomain = "!!invalid!!"))
     assert(r.status == HttpStatusCode.BadRequest)
     assert(r.errorMessage() == "Invalid shopify_subdomain: not a valid Shopify domain")
   }
 
   @Test
   fun `sync-shipments returns 400 for malformed JSON body`() = withDssApp(testDependencies(), authenticateAsMonolith = true) { client ->
-    val r = client.post(Paths.syncShipmentsWithFulfillments) {
-      contentType(ContentType.Application.Json)
-      setBody("{ this is not json")
-    }
+    val r = client.postJson(Paths.syncShipmentsWithFulfillments, "{ this is not json")
     assert(r.status == HttpStatusCode.BadRequest)
     assert(r.errorMessage().startsWith("invalid request body: "))
   }
@@ -139,18 +126,8 @@ class MonolithWebhookHandlersTest {
   @Test
   fun `sync-shipments returns 400 for duplicate tracking numbers before asking Shopify`() {
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Success(minimalOrder()) }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(
-          validSyncRequest().copy(
-            shipments = listOf(
-              validSyncRequest().shipments.single(),
-              validSyncRequest().shipments.single(),
-            ),
-          ),
-        )
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest(shipments = listOf(shipment(), shipment())))
       assert(r.status == HttpStatusCode.BadRequest)
       assert(r.errorMessage() == "duplicate tracking_number in payload: 1Z999")
       assert(fakeShopify.orderForDssCalls.isEmpty())
@@ -165,11 +142,8 @@ class MonolithWebhookHandlersTest {
     val fakeShopify = FakeShopifyGraphqlService()
     fakeShopify.orderForDssResult = Success(minimalOrder())
     fakeShopify.createFulfillmentResult = Success(ShopifyFulfillmentId(5001L))
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.OK)
       val expected = listOf(ShipmentSyncEntry("1Z999", ShipmentSyncOutcome.CREATED, fulfillmentId = 5001L))
       assert(r.body<SyncShipmentsWithFulfillmentsResponse>().shipments == expected)
@@ -190,19 +164,8 @@ class MonolithWebhookHandlersTest {
   fun `sync-shipments answers 200 without creating anything for a shipment that does not fit`() {
     val fakeShopify = FakeShopifyGraphqlService()
     fakeShopify.orderForDssResult = Success(minimalOrder())
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(
-          validSyncRequest().copy(
-            shipments = listOf(
-              validSyncRequest().shipments.single().copy(
-                lineItems = listOf(ShipmentLineItem(productVariantId = 101L, quantity = 99)),
-              ),
-            ),
-          ),
-        )
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest(shipments = listOf(shipment(quantity = 99))))
       assert(r.status == HttpStatusCode.OK)
       val expected = listOf(ShipmentSyncEntry("1Z999", ShipmentSyncOutcome.SKIPPED, skipReason = ShipmentSkipReason.NO_ROOM))
       assert(r.body<SyncShipmentsWithFulfillmentsResponse>().shipments == expected)
@@ -216,20 +179,9 @@ class MonolithWebhookHandlersTest {
   fun `sync-shipments answers 200 for an over-shipment after an earlier fulfillment`() {
     val fakeShopify = FakeShopifyGraphqlService()
     fakeShopify.orderForDssResult = Success(orderWithFoQuantities(remaining = 1).copy(fulfillments = listOf(fulfillment(8000L, listOf("TRK-A")))))
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(
-          validSyncRequest().copy(
-            shipments = listOf(
-              validSyncRequest().shipments.single().copy(
-                trackingNumber = "TRK-B",
-                lineItems = listOf(ShipmentLineItem(productVariantId = 101L, quantity = 2)),
-              ),
-            ),
-          ),
-        )
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val request = syncRequest(shipments = listOf(shipment(tracking = "TRK-B", quantity = 2)))
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, request)
       assert(r.status == HttpStatusCode.OK)
       val expected = listOf(ShipmentSyncEntry("TRK-B", ShipmentSyncOutcome.SKIPPED, skipReason = ShipmentSkipReason.NO_ROOM))
       assert(r.body<SyncShipmentsWithFulfillmentsResponse>().shipments == expected)
@@ -243,15 +195,9 @@ class MonolithWebhookHandlersTest {
     val fakeShopify = FakeShopifyGraphqlService()
     fakeShopify.orderForDssResult = Success(minimalOrder())
     fakeShopify.createFulfillmentResult = Success(ShopifyFulfillmentId(5001L))
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val original = validSyncRequest().shipments.single().copy(
-        trackingNumber = "TRK-A",
-        lineItems = listOf(ShipmentLineItem(productVariantId = 101L, quantity = 2)),
-      )
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest().copy(shipments = listOf(original, original.copy(trackingNumber = "TRK-B"))))
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val original = shipment(tracking = "TRK-A", quantity = 2)
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest(shipments = listOf(original, original.copy(trackingNumber = "TRK-B"))))
       assert(r.status == HttpStatusCode.OK)
       val expected = listOf(
         ShipmentSyncEntry("TRK-A", ShipmentSyncOutcome.CREATED, fulfillmentId = 5001L),
@@ -274,7 +220,7 @@ class MonolithWebhookHandlersTest {
       createFulfillmentResultQueue += Success(ShopifyFulfillmentId(4001L))
       createFulfillmentResultQueue += Failure(ShopifyError.UserError(listOf("tracking number invalid")))
     }
-    val request = validSyncRequest().copy(
+    val request = syncRequest(
       shipments = listOf(
         shipment(tracking = "TRK-NEW", variantId = 101L),
         shipment(tracking = "TRK-DONE", variantId = 101L),
@@ -283,11 +229,8 @@ class MonolithWebhookHandlersTest {
         shipment(tracking = "TRK-BAD", variantId = 202L),
       ),
     )
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(request)
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, request)
       assert(r.status == HttpStatusCode.OK)
       val body = r.body<JsonObject>()
       assert(body.keys == setOf("shipments", "cancellations"))
@@ -309,11 +252,8 @@ class MonolithWebhookHandlersTest {
       orderForDssResult = Success(minimalOrder())
       createFulfillmentResult = Failure(ShopifyError.UserError(listOf("tracking number invalid")))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.OK)
       val expected = listOf(ShipmentSyncEntry("1Z999", ShipmentSyncOutcome.REFUSED))
       assert(r.body<SyncShipmentsWithFulfillmentsResponse>().shipments == expected)
@@ -324,11 +264,8 @@ class MonolithWebhookHandlersTest {
   @Test
   fun `sync-shipments answers 200 with an empty report for an empty shipments list`() {
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Success(minimalOrder()) }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest().copy(shipments = emptyList()))
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest(shipments = emptyList()))
       assert(r.status == HttpStatusCode.OK)
       val body = r.body<SyncShipmentsWithFulfillmentsResponse>()
       assert(body.shipments == emptyList<ShipmentSyncEntry>())
@@ -345,14 +282,11 @@ class MonolithWebhookHandlersTest {
       createFulfillmentResultQueue += Success(ShopifyFulfillmentId(5001L))
       createFulfillmentResultQueue += Failure(ShopifyError.HttpError(503))
     }
-    val request = validSyncRequest().copy(
+    val request = syncRequest(
       shipments = listOf(shipment(tracking = "TRK-1"), shipment(tracking = "TRK-2")),
     )
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(request)
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, request)
       assert(r.status == HttpStatusCode.BadGateway)
       val body = r.body<SyncShipmentsWithFulfillmentsFailure>()
       assert(body.error == "Shopify answered HTTP 503")
@@ -371,14 +305,11 @@ class MonolithWebhookHandlersTest {
   @Test
   fun `sync-shipments answers 502 with every shipment not attempted when the order load fails`() {
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Failure(ShopifyError.Network("connection reset")) }
-    val request = validSyncRequest().copy(
+    val request = syncRequest(
       shipments = listOf(shipment(tracking = "TRK-1"), shipment(tracking = "TRK-2")),
     )
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(request)
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, request)
       assert(r.status == HttpStatusCode.BadGateway)
       val body = r.body<SyncShipmentsWithFulfillmentsFailure>()
       val expected = listOf(
@@ -395,11 +326,8 @@ class MonolithWebhookHandlersTest {
   @Test
   fun `sync-shipments answers 404 with the report for an order Shopify does not have`() {
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Failure(ShopifyError.NotFound("order not found")) }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.NotFound)
       val body = r.body<SyncShipmentsWithFulfillmentsFailure>()
       assert(body.error == "order not found")
@@ -415,14 +343,11 @@ class MonolithWebhookHandlersTest {
       createFulfillmentResultQueue += Success(ShopifyFulfillmentId(5001L))
       createFulfillmentResultQueue += Failure(ShopifyError.TokenRejected(401))
     }
-    val request = validSyncRequest().copy(
+    val request = syncRequest(
       shipments = listOf(shipment(tracking = "TRK-1"), shipment(tracking = "TRK-2")),
     )
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(request)
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, request)
       assert(r.status == HttpStatusCode.Unauthorized)
       val body = r.body<SyncShipmentsWithFulfillmentsFailure>()
       assert(body.error == DssError.ShopifyAdminTokenRejected(401).message)
@@ -437,16 +362,13 @@ class MonolithWebhookHandlersTest {
   /** A throttled run keeps the throttle's wait, in the body and in `Retry-After`, next to its report. */
   @Test
   fun `sync-shipments answers 429 with the shop's refill time and the report when Shopify throttles a create`() {
-    val empty = ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = 0.0, restoreRate = 50.0)
+    val empty = standardBucket(0.0)
     val fakeShopify = FakeShopifyGraphqlService().apply {
       orderForDssResult = Success(minimalOrder())
-      createFulfillmentResult = Failure(ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"), rateBudget = empty))
+      createFulfillmentResult = Failure(throttledError(empty))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.TooManyRequests)
       assert(r.headers[HttpHeaders.RetryAfter] == "10")
       val body = r.body<SyncShipmentsWithFulfillmentsFailure>()
@@ -462,10 +384,7 @@ class MonolithWebhookHandlersTest {
     val denied = ShopifyError.AccessDenied("Access denied for fulfillmentOrders field.", listOf(FULFILLMENT_ORDERS_SCOPE))
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Failure(denied) }
     withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.Forbidden)
       assert(r.errorMessage() == DssError.ShopifyAccessScopeMissing(listOf(FULFILLMENT_ORDERS_SCOPE)).message)
       assert(fakeShopify.createFulfillmentCalls.isEmpty())
@@ -480,10 +399,7 @@ class MonolithWebhookHandlersTest {
       createFulfillmentResult = Failure(denied)
     }
     withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.Forbidden)
       val body = r.body<SyncShipmentsWithFulfillmentsFailure>()
       assert(FULFILLMENT_ORDERS_SCOPE in body.error)
@@ -500,10 +416,7 @@ class MonolithWebhookHandlersTest {
   fun `sync-shipments cancels the fulfillment of a split's reused number and reports the cancel and both creates`() {
     val fakeShopify = splitShop()
     withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(splitRequest())
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, splitRequest())
       assert(r.status == HttpStatusCode.OK)
       val body = r.body<SyncShipmentsWithFulfillmentsResponse>()
       assert(body.cancellations == listOf(FulfillmentCancellationEntry("T1", 8001L, FulfillmentCancellationOutcome.CANCELED)))
@@ -524,13 +437,11 @@ class MonolithWebhookHandlersTest {
         createFulfillmentResult = Success(ShopifyFulfillmentId(5005L))
       }
       withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-        val r = client.post(Paths.syncShipmentsWithFulfillments) {
-          contentType(ContentType.Application.Json)
-          setBody(
-            """{"shopify_subdomain":"acme","shopify_order_id":1001$retiredKey,""" +
-              """"shipments":[{"tracking_number":"1Z999","line_items":[{"product_variant_id":101,"quantity":1}]}]}""",
-          )
-        }
+        val r = client.postJson(
+          Paths.syncShipmentsWithFulfillments,
+          """{"shopify_subdomain":"acme","shopify_order_id":1001$retiredKey,""" +
+            """"shipments":[{"tracking_number":"1Z999","line_items":[{"product_variant_id":101,"quantity":1}]}]}""",
+        )
         assert(r.status == HttpStatusCode.OK) { "retired key: '$retiredKey'" }
         assert(r.body<SyncShipmentsWithFulfillmentsResponse>().cancellations == emptyList<FulfillmentCancellationEntry>())
         assert(fakeShopify.cancelFulfillmentCalls.isEmpty())
@@ -542,10 +453,7 @@ class MonolithWebhookHandlersTest {
   fun `sync-shipments returns 400 for a blank retired tracking number before asking Shopify`() {
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Success(minimalOrder()) }
     withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest().copy(retiredTrackingNumbers = listOf("T1", "  ")))
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest(retiredTrackingNumbers = listOf("T1", "  ")))
       assert(r.status == HttpStatusCode.BadRequest)
       assert(r.errorMessage() == "retired_tracking_numbers[1] must not be blank")
       assert(fakeShopify.orderForDssCalls.isEmpty())
@@ -559,10 +467,7 @@ class MonolithWebhookHandlersTest {
       orderForDssResult = Success(orderWithFulfillments(fulfillment(8001L, listOf("T1"))))
     }
     withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest().copy(shipments = emptyList(), retiredTrackingNumbers = listOf("T1", " T1 ")))
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest(shipments = emptyList(), retiredTrackingNumbers = listOf("T1", " T1 ")))
       assert(r.status == HttpStatusCode.OK)
       assert(r.body<SyncShipmentsWithFulfillmentsResponse>().cancellations?.map { it.trackingNumber } == listOf("T1"))
       assert(fakeShopify.cancelFulfillmentCalls == listOf("gid://shopify/Fulfillment/8001"))
@@ -575,10 +480,7 @@ class MonolithWebhookHandlersTest {
       orderForDssResult = Success(orderWithFulfillments(fulfillment(8001L, listOf("T1"))))
     }
     withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest().copy(shipments = emptyList(), retiredTrackingNumbers = emptyList()))
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest(shipments = emptyList(), retiredTrackingNumbers = emptyList()))
       assert(r.status == HttpStatusCode.OK)
       assert(r.body<SyncShipmentsWithFulfillmentsResponse>() == SyncShipmentsWithFulfillmentsResponse(emptyList(), emptyList()))
       assert(fakeShopify.cancelFulfillmentCalls.isEmpty())
@@ -598,10 +500,7 @@ class MonolithWebhookHandlersTest {
       shipmentSyncCallTakes = 3.seconds
     }
     withDssApp(testDependencies(shopify = fakeShopify, shipmentSyncTimeSource = clock), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(splitRequest())
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, splitRequest())
       assert(r.status == HttpStatusCode.BadGateway)
       val body = r.body<SyncShipmentsWithFulfillmentsFailure>()
       assert(body.error == "syncing the shipments did not finish within 25s")
@@ -621,12 +520,9 @@ class MonolithWebhookHandlersTest {
       orderForDssResult = Success(orderWithFulfillments(f2, fulfillment(8003L, listOf("T3"))))
       cancelFulfillmentResults[f2.id] = Failure(ShopifyError.HttpError(503))
     }
-    val request = validSyncRequest().copy(shipments = emptyList(), retiredTrackingNumbers = listOf("T2", "T3"))
+    val request = syncRequest(shipments = emptyList(), retiredTrackingNumbers = listOf("T2", "T3"))
     withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(request)
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, request)
       assert(r.status == HttpStatusCode.BadGateway)
       val body = r.body<SyncShipmentsWithFulfillmentsFailure>()
       assert(body.error == "Shopify answered HTTP 503")
@@ -654,10 +550,7 @@ class MonolithWebhookHandlersTest {
       shipmentSyncTimeSource = clock,
     )
     withDssApp(deps, authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.BadGateway)
       val body = r.body<SyncShipmentsWithFulfillmentsFailure>()
       assert(body.error == "syncing the shipments did not finish within 25s")
@@ -670,20 +563,14 @@ class MonolithWebhookHandlersTest {
 
   @Test
   fun `sync-shipments returns 401 when shop has no Admin token`() = withDssApp(testDependencies(), authenticateAsMonolith = true) { client ->
-    val r = client.post(Paths.syncShipmentsWithFulfillments) {
-      contentType(ContentType.Application.Json)
-      setBody(validSyncRequest())
-    }
+    val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
     assert(r.status == HttpStatusCode.Unauthorized)
     assert(r.errorMessage() == DssError.MissingShopifyAdminToken.message)
   }
 
   @Test
   fun `tracking-update returns 401 when shop has no Admin token`() = withDssApp(testDependencies(), authenticateAsMonolith = true) { client ->
-    val r = client.post(Paths.trackingUpdate) {
-      contentType(ContentType.Application.Json)
-      setBody(validTrackingRequest())
-    }
+    val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
     assert(r.status == HttpStatusCode.Unauthorized)
     assert(r.errorMessage() == DssError.MissingShopifyAdminToken.message)
   }
@@ -695,11 +582,8 @@ class MonolithWebhookHandlersTest {
     val fakeShopify = FakeShopifyGraphqlService()
     fakeShopify.orderForDssResult = Success(orderWithFulfillment(id = 8000L, trackingNumbers = listOf("1Z999")))
     fakeShopify.createFulfillmentEventResult = Success(ShopifyFulfillmentEventId(7001L))
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.OK)
       assert(r.body<TrackingUpdateResponse>().fulfillmentEventId == 7001L)
       val event = fakeShopify.createFulfillmentEventCalls.single()
@@ -719,11 +603,8 @@ class MonolithWebhookHandlersTest {
       Instant.parse("2026-04-02T08:30:00Z"),
     )
     fakeShopify.fulfillmentEventsResult = Success(listOf(alreadyThere))
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.OK)
       assert(r.body<TrackingUpdateResponse>().fulfillmentEventId == 7001L)
       assert(fakeShopify.createFulfillmentEventCalls.isEmpty())
@@ -733,17 +614,14 @@ class MonolithWebhookHandlersTest {
   /** The events read is the one a redelivery depends on, so its throttle is answered like any other: wait, then retry. */
   @Test
   fun `tracking-update answers 429 with the shop's refill time and creates nothing when the events read is throttled`() {
-    val empty = ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = 0.0, restoreRate = 50.0)
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"), rateBudget = empty)
+    val empty = standardBucket(0.0)
+    val throttled = throttledError(empty)
     val fakeShopify = FakeShopifyGraphqlService().apply {
       orderForDssResult = Success(orderWithFulfillment(id = 8000L, trackingNumbers = listOf("1Z999")))
       fulfillmentEventsResult = Failure(throttled)
     }
     withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.TooManyRequests)
       assert(r.headers[HttpHeaders.RetryAfter] == "10")
       assert(r.body<ThrottledError>().retryAfterSeconds == 10)
@@ -762,11 +640,8 @@ class MonolithWebhookHandlersTest {
       ),
     )
     fakeShopify.createFulfillmentEventResult = Success(ShopifyFulfillmentEventId(7002L))
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.OK)
       assert(fakeShopify.createFulfillmentEventCalls.single().fulfillmentGid == "gid://shopify/Fulfillment/8001")
     }
@@ -776,11 +651,8 @@ class MonolithWebhookHandlersTest {
   fun `tracking-update returns 400 for an unsupported status`() {
     val fakeShopify = FakeShopifyGraphqlService()
     fakeShopify.orderForDssResult = Success(orderWithFulfillment(id = 8000L, trackingNumbers = listOf("1Z999")))
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest().copy(status = "teleported"))
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest(status = "teleported"))
       assert(r.status == HttpStatusCode.BadRequest)
       assert("teleported" in r.errorMessage())
       assert(fakeShopify.createFulfillmentEventCalls.isEmpty())
@@ -791,11 +663,8 @@ class MonolithWebhookHandlersTest {
   fun `tracking-update returns 404 when no fulfillment carries that tracking number`() {
     val fakeShopify = FakeShopifyGraphqlService()
     fakeShopify.orderForDssResult = Success(orderWithFulfillment(id = 8000L, trackingNumbers = listOf("OTHER")))
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.NotFound)
       assert("1Z999" in r.errorMessage())
     }
@@ -805,10 +674,7 @@ class MonolithWebhookHandlersTest {
   @Test
   fun `tracking-update returns 400 for an invalid shopify_subdomain`() =
     withDssApp(testDependencies(), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest().copy(shopifySubdomain = "!!invalid!!"))
-      }
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest().copy(shopifySubdomain = "!!invalid!!"))
       assert(r.status == HttpStatusCode.BadRequest)
       assert(r.errorMessage() == "Invalid shopify_subdomain: not a valid Shopify domain")
     }
@@ -822,11 +688,8 @@ class MonolithWebhookHandlersTest {
     val fakeShopify = FakeShopifyGraphqlService().apply {
       orderForDssResult = Success(orderWithFulfillment(id = 8000L, trackingNumbers = listOf("1Z999")))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest().copy(happenedAt = "2026-04-02T08:30:00"))
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00"))
       assert(r.status == HttpStatusCode.BadRequest)
       assert(r.errorMessage() == "happened_at must be an ISO 8601 date and time with an offset, such as 2026-04-02T08:30:00Z")
       assert(fakeShopify.orderForDssCalls.isEmpty())
@@ -840,10 +703,7 @@ class MonolithWebhookHandlersTest {
     val tokens = InMemoryShopTokenStore()
     val fake = FakeMonolithService().apply { putStoreApiKeyStoreId = 42L }
     withDssApp(testDependencies(shopTokens = tokens, monolith = fake), authenticateAsMonolith = true) { client ->
-      val r = client.put(Paths.storesApiKey) {
-        contentType(ContentType.Application.Json)
-        setBody(UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_new", shopifyShopId = 99L))
-      }
+      val r = client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_new", shopifyShopId = 99L))
       assert(r.status == HttpStatusCode.OK)
       assert(r.body<UpdateStoreApiKeyResponse>().storeId == 42L)
       assert(tokens.cached(ACME_SHOP) == ShopifyAdminToken("shpat_new"))
@@ -862,10 +722,7 @@ class MonolithWebhookHandlersTest {
       val withoutGrant = UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_new", shopifyShopId = 99L)
       val withGrant = withoutGrant.copy(grantedAccessScopes = listOf("read_products"), missingAccessScopes = listOf("write_fulfillments"))
       listOf(withoutGrant, withGrant).forEach { request ->
-        val r = client.put(Paths.storesApiKey) {
-          contentType(ContentType.Application.Json)
-          setBody(request)
-        }
+        val r = client.putJson(Paths.storesApiKey, request)
         assert(r.status == HttpStatusCode.OK)
       }
     }
@@ -882,10 +739,7 @@ class MonolithWebhookHandlersTest {
     val tokens = InMemoryShopTokenStore()
     val fake = FakeMonolithService().apply { putStoreApiKeyStatus = 500 }
     withDssApp(testDependencies(shopTokens = tokens, monolith = fake), authenticateAsMonolith = true) { client ->
-      val r = client.put(Paths.storesApiKey) {
-        contentType(ContentType.Application.Json)
-        setBody(UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = 99L))
-      }
+      val r = client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = 99L))
       assert(r.status == HttpStatusCode.BadGateway)
       assert(r.errorMessage() == "the monolith answered HTTP 500; the token is cached in memory only")
       assert(tokens.cached(ACME_SHOP) == ShopifyAdminToken("shpat_x"))
@@ -899,10 +753,7 @@ class MonolithWebhookHandlersTest {
     val tokens = InMemoryShopTokenStore()
     val fake = FakeMonolithService().apply { putStoreApiKeyTransportFailure = true }
     withDssApp(testDependencies(shopTokens = tokens, monolith = fake), authenticateAsMonolith = true) { client ->
-      val r = client.put(Paths.storesApiKey) {
-        contentType(ContentType.Application.Json)
-        setBody(UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = 99L))
-      }
+      val r = client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = 99L))
       assert(r.status == HttpStatusCode.BadGateway)
       assert(r.errorMessage() == "the monolith did not answer; the token is cached in memory only")
       assert(tokens.cached(ACME_SHOP) == ShopifyAdminToken("shpat_x"))
@@ -915,10 +766,7 @@ class MonolithWebhookHandlersTest {
     val tokens = InMemoryShopTokenStore()
     val fake = FakeMonolithService().apply { putStoreApiKeyStatus = 404 }
     withDssApp(testDependencies(shopTokens = tokens, monolith = fake), authenticateAsMonolith = true) { client ->
-      val r = client.put(Paths.storesApiKey) {
-        contentType(ContentType.Application.Json)
-        setBody(UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = 99L))
-      }
+      val r = client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = 99L))
       assert(r.status == HttpStatusCode.NotFound)
       assert(r.errorMessage() == "the monolith knows no store for this shop; the token is cached in memory only")
       assert(tokens.cached(ACME_SHOP) == ShopifyAdminToken("shpat_x"))
@@ -930,10 +778,7 @@ class MonolithWebhookHandlersTest {
   fun `PUT stores api-key forwards a null shopify_shop_id as null`() {
     val fake = FakeMonolithService()
     withDssApp(testDependencies(monolith = fake), authenticateAsMonolith = true) { client ->
-      val r = client.put(Paths.storesApiKey) {
-        contentType(ContentType.Application.Json)
-        setBody(UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = null))
-      }
+      val r = client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = null))
       assert(r.status == HttpStatusCode.OK)
       assert(fake.putStoreApiKeyCalls.single().shopifyShopId == null)
     }
@@ -948,10 +793,7 @@ class MonolithWebhookHandlersTest {
     val tokens = InMemoryShopTokenStore(mapOf(ACME_SHOP to ShopifyAdminToken("shpat_old")))
     val fake = FakeMonolithService()
     withDssApp(testDependencies(shopTokens = tokens, monolith = fake), authenticateAsMonolith = true) { client ->
-      val r = client.put(Paths.storesApiKey) {
-        contentType(ContentType.Application.Json)
-        setBody(UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "   ", shopifyShopId = 99L))
-      }
+      val r = client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "   ", shopifyShopId = 99L))
       assert(r.status == HttpStatusCode.BadRequest)
       assert(r.errorMessage() == "api_key is required")
       assert(tokens.cached(ACME_SHOP) == ShopifyAdminToken("shpat_old"))
@@ -964,10 +806,7 @@ class MonolithWebhookHandlersTest {
   fun `PUT stores api-key rejects invalid shopify_subdomain as 400`() {
     val fake = FakeMonolithService()
     withDssApp(testDependencies(monolith = fake), authenticateAsMonolith = true) { client ->
-      val r = client.put(Paths.storesApiKey) {
-        contentType(ContentType.Application.Json)
-        setBody(UpdateStoreApiKeyRequest(shopifySubdomain = "!!invalid!!", apiKey = "shpat", shopifyShopId = 99L))
-      }
+      val r = client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "!!invalid!!", apiKey = "shpat", shopifyShopId = 99L))
       assert(r.status == HttpStatusCode.BadRequest)
       assert(r.errorMessage() == "Invalid shopify_subdomain: not a valid Shopify domain")
       assert(fake.putStoreApiKeyCalls.isEmpty())
@@ -978,10 +817,7 @@ class MonolithWebhookHandlersTest {
   fun `PUT stores api-key requires internal secret when configured`() {
     val fake = FakeMonolithService()
     withDssApp(testDependencies(monolith = fake)) { client ->
-      val r = client.put(Paths.storesApiKey) {
-        contentType(ContentType.Application.Json)
-        setBody(UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = 99L))
-      }
+      val r = client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = 99L))
       assert(r.status == HttpStatusCode.Unauthorized)
       assert(r.headers["WWW-Authenticate"] == "Bearer realm=dss-internal")
       assert(fake.putStoreApiKeyCalls.isEmpty())
@@ -992,10 +828,7 @@ class MonolithWebhookHandlersTest {
 
   @Test
   fun `tracking-update returns 401 with the bearer challenge when the internal secret is missing`() = withDssApp(testDependencies()) { client ->
-    val r = client.post(Paths.trackingUpdate) {
-      contentType(ContentType.Application.Json)
-      setBody(validTrackingRequest())
-    }
+    val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
     assert(r.status == HttpStatusCode.Unauthorized)
     assert(r.headers["WWW-Authenticate"] == "Bearer realm=dss-internal")
   }
@@ -1005,11 +838,8 @@ class MonolithWebhookHandlersTest {
   @Test
   fun `sync-shipments returns 401 naming the rejected token when Shopify refuses it`() {
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Failure(ShopifyError.TokenRejected(401)) }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.Unauthorized)
       assert(r.errorMessage() == DssError.ShopifyAdminTokenRejected(401).message)
       val expected = listOf(ShipmentSyncEntry("1Z999", ShipmentSyncOutcome.NOT_ATTEMPTED))
@@ -1021,11 +851,8 @@ class MonolithWebhookHandlersTest {
   @Test
   fun `tracking-update returns 401 naming the rejected token when Shopify refuses it`() {
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Failure(ShopifyError.TokenRejected(401)) }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.Unauthorized)
       assert(r.errorMessage() == DssError.ShopifyAdminTokenRejected(401).message)
       assert(fakeShopify.createFulfillmentEventCalls.isEmpty())
@@ -1042,10 +869,7 @@ class MonolithWebhookHandlersTest {
     val clock = Clock.fixed(Instant.parse("2026-11-04T12:00:00Z"), ZoneOffset.UTC)
     val deps = testDependencies(monolith = monolith, shopify = fakeShopify, clock = clock)
     withDssApp(deps, authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.Unauthorized)
     }
     val reported = monolith.postShopifyAccessProblemCalls.single()
@@ -1060,10 +884,7 @@ class MonolithWebhookHandlersTest {
     val denied = ShopifyError.AccessDenied("Access denied for fulfillmentOrders field.", listOf(FULFILLMENT_ORDERS_SCOPE))
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Failure(denied) }
     withDssApp(testDependencies(monolith = monolith, shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.Forbidden)
     }
     val reported = monolith.postShopifyAccessProblemCalls.single()
@@ -1076,10 +897,7 @@ class MonolithWebhookHandlersTest {
     val monolith = FakeMonolithService()
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Failure(ShopifyError.TokenRejected(401)) }
     withDssApp(testDependencies(monolith = monolith, shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.Unauthorized)
     }
     val reported = monolith.postShopifyAccessProblemCalls.single()
@@ -1096,10 +914,7 @@ class MonolithWebhookHandlersTest {
       createFulfillmentEventResult = Failure(denied)
     }
     withDssApp(testDependencies(monolith = monolith, shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.Forbidden)
     }
     assert(monolith.postShopifyAccessProblemCalls.single().kind == ShopifyAccessProblemKind.ACCESS_SCOPE_MISSING)
@@ -1122,10 +937,7 @@ class MonolithWebhookHandlersTest {
     val deps = testDependencies(monolith = monolith, shopify = fakeShopify, shipmentSyncTimeSource = clock)
     val lines = capturingLogs {
       withDssApp(deps, authenticateAsMonolith = true) { client ->
-        val r = client.post(Paths.syncShipmentsWithFulfillments) {
-          contentType(ContentType.Application.Json)
-          setBody(validSyncRequest())
-        }
+        val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
         assert(r.status == HttpStatusCode.Unauthorized)
       }
     }
@@ -1145,10 +957,7 @@ class MonolithWebhookHandlersTest {
       createFulfillmentEventResult = Failure(denied)
     }
     withDssApp(testDependencies(monolith = monolith, shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.BadGateway)
       assert(r.errorMessage() == "Access denied for customer field.")
     }
@@ -1161,16 +970,10 @@ class MonolithWebhookHandlersTest {
     val monolith = FakeMonolithService().apply { postShopifyAccessProblemTransportFailure = true }
     val rejected = FakeShopifyGraphqlService().apply { orderForDssResult = Failure(ShopifyError.TokenRejected(401)) }
     withDssApp(testDependencies(monolith = monolith, shopify = rejected), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.Unauthorized)
       assert(r.errorMessage() == DssError.ShopifyAdminTokenRejected(401).message)
-      val t = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+      val t = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(t.status == HttpStatusCode.Unauthorized)
     }
     assert(monolith.postShopifyAccessProblemCalls.size == 2)
@@ -1181,10 +984,7 @@ class MonolithWebhookHandlersTest {
     val monolith = FakeMonolithService()
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Failure(ShopifyError.Network("connection reset")) }
     withDssApp(testDependencies(monolith = monolith, shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.BadGateway)
     }
     assert(monolith.postShopifyAccessProblemCalls.isEmpty())
@@ -1195,12 +995,8 @@ class MonolithWebhookHandlersTest {
   /** The token lookup behind the call got no answer from the monolith: a retry can help, so not the 401 of a shop without a token. */
   @Test
   fun `sync-shipments returns 502 when the token lookup could not reach the monolith`() {
-    val factory = FakeShopifyGraphqlServiceFactory(tokenSourceUnavailable = true)
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = factory), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+    withDssApp(testDependencies(tokenSourceUnavailable = true), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.BadGateway)
       assert(r.errorMessage() == DssError.ShopifyAdminTokenUnavailable.message)
     }
@@ -1212,11 +1008,8 @@ class MonolithWebhookHandlersTest {
       orderForDssResult = Success(orderWithFulfillment(id = 8000L, trackingNumbers = listOf("1Z999")))
       createFulfillmentEventResult = Failure(ShopifyError.GraphqlError("throttled"))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.BadGateway)
       assert(r.errorMessage() == "throttled")
       assert(fakeShopify.createFulfillmentEventCalls.size == 1)
@@ -1231,10 +1024,7 @@ class MonolithWebhookHandlersTest {
       createFulfillmentEventResult = Failure(denied)
     }
     withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.Forbidden)
       assert(r.errorMessage() == DssError.ShopifyAccessScopeMissing(listOf(FULFILLMENT_ORDERS_SCOPE)).message)
       // Asked once: the DSS retries nothing, the monolith stops on a `403`.
@@ -1267,7 +1057,7 @@ class MonolithWebhookHandlersTest {
         ShopifyCatalogPage(entries = listOf(ShopifyCatalogEntry(ShopifyProductId(9), ShopifyVariantId(46))), nextCursor = null, rateBudget = budget)
       )
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
       val r = client.get(catalogPath())
       assert(r.status == HttpStatusCode.OK)
       val body = r.body<ShopCatalogResponse>()
@@ -1310,8 +1100,7 @@ class MonolithWebhookHandlersTest {
 
   @Test
   fun `products-catalog returns 502 when the token lookup could not reach the monolith`() {
-    val factory = FakeShopifyGraphqlServiceFactory(tokenSourceUnavailable = true)
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = factory), authenticateAsMonolith = true) { client ->
+    withDssApp(testDependencies(tokenSourceUnavailable = true), authenticateAsMonolith = true) { client ->
       val r = client.get(catalogPath())
       assert(r.status == HttpStatusCode.BadGateway)
       assert(r.errorMessage() == DssError.ShopifyAdminTokenUnavailable.message)
@@ -1331,7 +1120,7 @@ class MonolithWebhookHandlersTest {
       )
       productVariantIdsPageResult = Failure(ShopifyError.Undecodable("Unexpected JSON token"))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
       val r = client.get(catalogPath())
       assert(r.status == HttpStatusCode.BadGateway)
       assert(r.errorMessage() == "Shopify's answer could not be read")
@@ -1379,11 +1168,8 @@ class MonolithWebhookHandlersTest {
         ShopProduct(sampleProduct(legacyResourceId = "501", variantId = "9001"), shopCurrencyCode = "EUR", rateBudget = lowBudget)
       )
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.productsFetch) {
-        contentType(ContentType.Application.Json)
-        setBody(fetchRequest(501L))
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.productsFetch, fetchRequest(501L))
       assert(r.status == HttpStatusCode.OK)
       val body = r.body<FetchProductsResponse>()
       assert(body.productVariants.single().productVariantId == 9001L)
@@ -1408,11 +1194,8 @@ class MonolithWebhookHandlersTest {
         ShopProduct(sampleProduct(legacyResourceId = "501", variantId = "9001"), shopCurrencyCode = "EUR", rateBudget = lowBudget)
       )
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.productsFetch) {
-        contentType(ContentType.Application.Json)
-        setBody(fetchRequest(501L))
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.productsFetch, fetchRequest(501L))
       assert(r.status == HttpStatusCode.OK)
       val variant = r.body<JsonObject>().getValue("product_variants").jsonArray.single().jsonObject
       assert(variant.getValue("barcode") == JsonNull)
@@ -1426,11 +1209,8 @@ class MonolithWebhookHandlersTest {
   fun `products-fetch reports a product Shopify no longer has without failing`() {
     // The fake's default productByIdResult is a successful `null`.
     val fakeShopify = FakeShopifyGraphqlService()
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.productsFetch) {
-        contentType(ContentType.Application.Json)
-        setBody(fetchRequest(777L))
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.productsFetch, fetchRequest(777L))
       assert(r.status == HttpStatusCode.OK)
       val body = r.body<FetchProductsResponse>()
       assert(body.missingProductIds == listOf(777L))
@@ -1443,11 +1223,8 @@ class MonolithWebhookHandlersTest {
   @Test
   fun `products-fetch returns 400 for a batch past the cap before asking Shopify`() {
     val fakeShopify = FakeShopifyGraphqlService()
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.productsFetch) {
-        contentType(ContentType.Application.Json)
-        setBody(fetchRequest(*(1L..(MAX_PRODUCTS_PER_FETCH + 1).toLong()).toList().toLongArray()))
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.productsFetch, fetchRequest(*(1L..(MAX_PRODUCTS_PER_FETCH + 1).toLong()).toList().toLongArray()))
       assert(r.status == HttpStatusCode.BadRequest)
       assert("more than $MAX_PRODUCTS_PER_FETCH" in r.errorMessage())
       assert(fakeShopify.productByIdCalls.isEmpty())
@@ -1456,42 +1233,29 @@ class MonolithWebhookHandlersTest {
 
   @Test
   fun `products-fetch returns 400 for an invalid shopify_subdomain`() = withDssApp(testDependencies(), authenticateAsMonolith = true) { client ->
-    val r = client.post(Paths.productsFetch) {
-      contentType(ContentType.Application.Json)
-      setBody(FetchProductsRequest(shopifySubdomain = "not a shop", shopifyProductIds = listOf(501L)))
-    }
+    val r = client.postJson(Paths.productsFetch, FetchProductsRequest(shopifySubdomain = "not a shop", shopifyProductIds = listOf(501L)))
     assert(r.status == HttpStatusCode.BadRequest)
     assert("shopify_subdomain" in r.errorMessage())
   }
 
   @Test
   fun `products-fetch returns 401 with the bearer challenge when the internal secret is missing`() = withDssApp(testDependencies()) { client ->
-    val r = client.post(Paths.productsFetch) {
-      contentType(ContentType.Application.Json)
-      setBody(fetchRequest(501L))
-    }
+    val r = client.postJson(Paths.productsFetch, fetchRequest(501L))
     assert(r.status == HttpStatusCode.Unauthorized)
     assert(r.headers["WWW-Authenticate"] == "Bearer realm=dss-internal")
   }
 
   @Test
   fun `products-fetch returns 401 when the shop has no Admin token`() = withDssApp(testDependencies(), authenticateAsMonolith = true) { client ->
-    val r = client.post(Paths.productsFetch) {
-      contentType(ContentType.Application.Json)
-      setBody(fetchRequest(501L))
-    }
+    val r = client.postJson(Paths.productsFetch, fetchRequest(501L))
     assert(r.status == HttpStatusCode.Unauthorized)
     assert(r.errorMessage() == DssError.MissingShopifyAdminToken.message)
   }
 
   @Test
   fun `products-fetch returns 502 when the token lookup could not reach the monolith`() {
-    val factory = FakeShopifyGraphqlServiceFactory(tokenSourceUnavailable = true)
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = factory), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.productsFetch) {
-        contentType(ContentType.Application.Json)
-        setBody(fetchRequest(501L))
-      }
+    withDssApp(testDependencies(tokenSourceUnavailable = true), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.productsFetch, fetchRequest(501L))
       assert(r.status == HttpStatusCode.BadGateway)
       assert(r.errorMessage() == DssError.ShopifyAdminTokenUnavailable.message)
     }
@@ -1503,11 +1267,8 @@ class MonolithWebhookHandlersTest {
     val fakeShopify = FakeShopifyGraphqlService().apply {
       productByIdResult = Failure(ShopifyError.Network("connection reset"))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.productsFetch) {
-        contentType(ContentType.Application.Json)
-        setBody(fetchRequest(501L))
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.productsFetch, fetchRequest(501L))
       assert(r.status == HttpStatusCode.BadGateway)
       assert(r.errorMessage() == "connection reset")
     }
@@ -1518,10 +1279,7 @@ class MonolithWebhookHandlersTest {
     val monolith = FakeMonolithService()
     val fakeShopify = FakeShopifyGraphqlService().apply { productByIdResult = Failure(ShopifyError.TokenRejected(401)) }
     withDssApp(testDependencies(monolith = monolith, shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.productsFetch) {
-        contentType(ContentType.Application.Json)
-        setBody(fetchRequest(501L))
-      }
+      val r = client.postJson(Paths.productsFetch, fetchRequest(501L))
       assert(r.status == HttpStatusCode.Unauthorized)
     }
     val reported = monolith.postShopifyAccessProblemCalls.single()
@@ -1539,10 +1297,7 @@ class MonolithWebhookHandlersTest {
       productByIdResult = Failure(denied)
     }
     withDssApp(testDependencies(monolith = monolith, shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.productsFetch) {
-        contentType(ContentType.Application.Json)
-        setBody(fetchRequest(501L, 502L))
-      }
+      val r = client.postJson(Paths.productsFetch, fetchRequest(501L, 502L))
       assert(r.status == HttpStatusCode.OK)
       assert(r.body<FetchProductsResponse>().unfetchedProductIds == listOf(502L))
     }
@@ -1558,10 +1313,7 @@ class MonolithWebhookHandlersTest {
       productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "501", variantId = "9001"), "EUR"))
     }
     withDssApp(testDependencies(monolith = monolith, shopify = fakeShopify), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.productsFetch) {
-        contentType(ContentType.Application.Json)
-        setBody(fetchRequest(501L))
-      }
+      val r = client.postJson(Paths.productsFetch, fetchRequest(501L))
       assert(r.status == HttpStatusCode.OK)
     }
     assert(monolith.postShopifyAccessProblemCalls.isEmpty())
@@ -1570,17 +1322,14 @@ class MonolithWebhookHandlersTest {
   /** A batch throttled part-way still answers what it loaded, so the monolith keeps it and asks for the rest later. */
   @Test
   fun `products-fetch answers the products it loaded before a throttle and the ones it did not get to`() {
-    val halfFull = ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = 600.0, restoreRate = 50.0)
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"), rateBudget = halfFull, requestedCost = 800)
+    val halfFull = standardBucket(600.0)
+    val throttled = throttledError(rateBudget = halfFull, requestedCost = 800)
     val fakeShopify = FakeShopifyGraphqlService().apply {
       productByIdResultQueue += Success(ShopProduct(sampleProduct(legacyResourceId = "501", variantId = "9001"), "EUR"))
       productByIdResult = Failure(throttled)
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.productsFetch) {
-        contentType(ContentType.Application.Json)
-        setBody(fetchRequest(501L, 502L, 503L))
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.productsFetch, fetchRequest(501L, 502L, 503L))
       assert(r.status == HttpStatusCode.OK)
       val body = r.body<FetchProductsResponse>()
       assert(body.productVariants.map { it.productVariantId } == listOf(9001L))
@@ -1596,15 +1345,12 @@ class MonolithWebhookHandlersTest {
    */
   @Test
   fun `products-fetch returns 429 with the shop's refill time when Shopify throttled it`() {
-    val empty = ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = 0.0, restoreRate = 50.0)
+    val empty = standardBucket(0.0)
     val fakeShopify = FakeShopifyGraphqlService().apply {
-      productByIdResult = Failure(ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"), rateBudget = empty))
+      productByIdResult = Failure(throttledError(empty))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.productsFetch) {
-        contentType(ContentType.Application.Json)
-        setBody(fetchRequest(501L))
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.productsFetch, fetchRequest(501L))
       assert(r.status == HttpStatusCode.TooManyRequests)
       assert(r.headers[HttpHeaders.RetryAfter] == "10")
       val body = r.body<ThrottledError>()
@@ -1629,11 +1375,8 @@ class MonolithWebhookHandlersTest {
     val fakeShopify = FakeShopifyGraphqlService().apply {
       orderForDssResult = Failure(ShopifyError.Truncated("order.fulfillmentOrders", 50))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(validSyncRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
       assert(r.status == HttpStatusCode.InternalServerError)
       assert(fakeShopify.createFulfillmentCalls.isEmpty())
     }
@@ -1645,11 +1388,8 @@ class MonolithWebhookHandlersTest {
     val fakeShopify = FakeShopifyGraphqlService().apply {
       orderForDssResult = Failure(ShopifyError.Truncated("order.lineItems", 100))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(validTrackingRequest())
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(Paths.trackingUpdate, trackingUpdateRequest())
       assert(r.status == HttpStatusCode.InternalServerError)
       assert(r.errorMessage() == "internal error")
       assert(fakeShopify.createFulfillmentEventCalls.isEmpty())
@@ -1660,23 +1400,59 @@ class MonolithWebhookHandlersTest {
 
   /** The DTO-encoded bodies above go through `AppJson` on both sides; a hand-written body is what pins its leniency. */
   @Test
-  fun `sync-shipments accepts a body without the nullable carrier and tracking_url keys`() {
+  fun `sync-shipments accepts a body without the nullable tracking_company and tracking_url keys`() {
     val fakeShopify = FakeShopifyGraphqlService().apply {
       orderForDssResult = Success(minimalOrder())
       createFulfillmentResult = Success(ShopifyFulfillmentId(5003L))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(
-          """{"shopify_subdomain":"acme","shopify_order_id":1001,""" +
-            """"shipments":[{"tracking_number":"1Z999","line_items":[{"product_variant_id":101,"quantity":1}]}]}""",
-        )
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(
+        Paths.syncShipmentsWithFulfillments,
+        """{"shopify_subdomain":"acme","shopify_order_id":1001,""" +
+          """"shipments":[{"tracking_number":"1Z999","line_items":[{"product_variant_id":101,"quantity":1}]}]}""",
+      )
       assert(r.status == HttpStatusCode.OK)
       val tracking = fakeShopify.createFulfillmentCalls.single().tracking
       assert(tracking.company == null)
       assert(tracking.url == null)
+    }
+  }
+
+  /** The company is Shopify's own name of the carrier, which the monolith sends verbatim and Shopify builds a link from. */
+  @Test
+  fun `sync-shipments creates the fulfillment with the shipment's tracking company`() {
+    val fakeShopify = FakeShopifyGraphqlService().apply {
+      orderForDssResult = Success(minimalOrder())
+      createFulfillmentResult = Success(ShopifyFulfillmentId(5005L))
+    }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(
+        Paths.syncShipmentsWithFulfillments,
+        """{"shopify_subdomain":"acme","shopify_order_id":1001,""" +
+          """"shipments":[{"tracking_number":"1Z999","tracking_company":"DHL Express","tracking_url":null,""" +
+          """"line_items":[{"product_variant_id":101,"quantity":1}]}]}""",
+      )
+      assert(r.status == HttpStatusCode.OK)
+      assert(fakeShopify.createFulfillmentCalls.single().tracking.company == "DHL Express")
+    }
+  }
+
+  /** A monolith one deploy behind still sends the supplier's typed `carrier`, which is no company Shopify knows. */
+  @Test
+  fun `sync-shipments sends no company for a body with only the old carrier key`() {
+    val fakeShopify = FakeShopifyGraphqlService().apply {
+      orderForDssResult = Success(minimalOrder())
+      createFulfillmentResult = Success(ShopifyFulfillmentId(5006L))
+    }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(
+        Paths.syncShipmentsWithFulfillments,
+        """{"shopify_subdomain":"acme","shopify_order_id":1001,""" +
+          """"shipments":[{"tracking_number":"1Z999","carrier":"ups","tracking_url":null,""" +
+          """"line_items":[{"product_variant_id":101,"quantity":1}]}]}""",
+      )
+      assert(r.status == HttpStatusCode.OK)
+      assert(fakeShopify.createFulfillmentCalls.single().tracking.company == null)
     }
   }
 
@@ -1686,15 +1462,13 @@ class MonolithWebhookHandlersTest {
       orderForDssResult = Success(minimalOrder())
       createFulfillmentResult = Success(ShopifyFulfillmentId(5004L))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody(
-          """{"shopify_subdomain":"acme","shopify_order_id":1001,"sent_at":"2026-09-10T10:00:00Z",""" +
-            """"shipments":[{"tracking_number":"1Z999","carrier":null,"tracking_url":null,"weight_grams":250,""" +
-            """"line_items":[{"product_variant_id":101,"quantity":1}]}]}""",
-        )
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(
+        Paths.syncShipmentsWithFulfillments,
+        """{"shopify_subdomain":"acme","shopify_order_id":1001,"sent_at":"2026-09-10T10:00:00Z",""" +
+          """"shipments":[{"tracking_number":"1Z999","carrier":null,"tracking_url":null,"weight_grams":250,""" +
+          """"line_items":[{"product_variant_id":101,"quantity":1}]}]}""",
+      )
       assert(r.status == HttpStatusCode.OK)
       assert(r.body<SyncShipmentsWithFulfillmentsResponse>().shipments?.single()?.fulfillmentId == 5004L)
     }
@@ -1706,14 +1480,12 @@ class MonolithWebhookHandlersTest {
       orderForDssResult = Success(orderWithFulfillment(id = 8000L, trackingNumbers = listOf("1Z999")))
       createFulfillmentEventResult = Success(ShopifyFulfillmentEventId(7002L))
     }
-    withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-      val r = client.post(Paths.trackingUpdate) {
-        contentType(ContentType.Application.Json)
-        setBody(
-          """{"shopify_subdomain":"acme","shopify_order_id":1001,"tracking_number":"1Z999",""" +
-            """"status":"in_transit","happened_at":"2026-04-02T08:30:00Z"}""",
-        )
-      }
+    withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+      val r = client.postJson(
+        Paths.trackingUpdate,
+        """{"shopify_subdomain":"acme","shopify_order_id":1001,"tracking_number":"1Z999",""" +
+          """"status":"in_transit","happened_at":"2026-04-02T08:30:00Z"}""",
+      )
       assert(r.status == HttpStatusCode.OK)
       assert(fakeShopify.createFulfillmentEventCalls.single().message == null)
     }
@@ -1730,11 +1502,8 @@ class MonolithWebhookHandlersTest {
       orderForDssDelay = 20.milliseconds
     }
     val lines = capturingLogs {
-      withDssApp(testDependencies(shopifyGraphqlServiceFactory = FakeShopifyGraphqlServiceFactory(service = fakeShopify)), authenticateAsMonolith = true) { client ->
-        val r = client.post(Paths.syncShipmentsWithFulfillments) {
-          contentType(ContentType.Application.Json)
-          setBody(validSyncRequest())
-        }
+      withDssApp(testDependencies(shopify = fakeShopify), authenticateAsMonolith = true) { client ->
+        val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest())
         assert(r.status == HttpStatusCode.BadGateway)
       }
     }
@@ -1747,10 +1516,7 @@ class MonolithWebhookHandlersTest {
   fun `sync-shipments with an unparseable shopify_subdomain logs its 400 without a shop`() {
     val lines = capturingLogs {
       withDssApp(testDependencies(config = testConfig(mode = DssMode.DEV)), authenticateAsMonolith = true) { client ->
-        val r = client.post(Paths.syncShipmentsWithFulfillments) {
-          contentType(ContentType.Application.Json)
-          setBody(validSyncRequest().copy(shopifySubdomain = "!!invalid!!"))
-        }
+        val r = client.postJson(Paths.syncShipmentsWithFulfillments, syncRequest().copy(shopifySubdomain = "!!invalid!!"))
         assert(r.status == HttpStatusCode.BadRequest)
       }
     }
@@ -1760,12 +1526,6 @@ class MonolithWebhookHandlersTest {
   }
 
   // ---------- helpers ----------
-
-  /**
-   * The `error` field of the contract's own [ApiError]. Substring-matching the raw body would
-   * keep passing if the envelope changed shape, which is exactly the break the monolith would feel.
-   */
-  private suspend fun HttpResponse.errorMessage(): String = body<ApiError>().error
 
   /** One report entry as the monolith reads it off the wire: a key the pairs leave out is absent, not `null`. */
   private fun jsonEntry(vararg fields: Pair<String, Any>): JsonObject = JsonObject(
@@ -1790,27 +1550,8 @@ class MonolithWebhookHandlersTest {
     createFulfillmentResultQueue += Success(ShopifyFulfillmentId(6002L))
   }
 
-  private fun splitRequest() = validSyncRequest().copy(
+  private fun splitRequest() = syncRequest(
     shipments = listOf(shipment(tracking = "T1", variantId = 101L, quantity = 2), shipment(tracking = "T2", variantId = 202L, quantity = 1)),
     retiredTrackingNumbers = listOf("T1"),
   )
-
-  private fun validSyncRequest(): SyncShipmentsWithFulfillmentsRequest =
-    SyncShipmentsWithFulfillmentsRequest(
-      shopifySubdomain = "acme",
-      shopifyOrderId = 1001L,
-      shipments = listOf(
-        shipment(),
-      ),
-    )
-
-  private fun validTrackingRequest(): TrackingUpdateRequest =
-    TrackingUpdateRequest(
-      shopifySubdomain = "acme",
-      shopifyOrderId = 1001L,
-      trackingNumber = "1Z999",
-      status = "in_transit",
-      happenedAt = "2026-04-02T08:30:00Z",
-      message = null,
-    )
 }

@@ -6,11 +6,14 @@ import dropnext.graphql.generated.getorderfordss.Order
 
 
 /**
- * The order's fulfillments that carry [trackingNumber], canceled ones left out: a canceled fulfillment keeps its
- * tracking number, and the package it named is no longer on the order.
+ * A fulfillment in one of these keeps its tracking number, but the package it named is not on the order:
+ * canceled, or a request a fulfillment service refused or never completed.
  */
+private val notLiveStatuses = setOf(FulfillmentStatus.CANCELLED, FulfillmentStatus.ERROR, FulfillmentStatus.FAILURE)
+
+/** The order's fulfillments that carry [trackingNumber] and still name a package on the order. */
 fun liveFulfillmentsWithTrackingNumber(order: Order, trackingNumber: String): List<Fulfillment> =
-  fulfillmentsWithTrackingNumber(order, trackingNumber).filter { it.status != FulfillmentStatus.CANCELLED }
+  fulfillmentsWithTrackingNumber(order, trackingNumber).filter { it.status !in notLiveStatuses }
 
 /**
  * The order's fulfillments that carry [trackingNumber], whatever their status: whether the order has ever carried the

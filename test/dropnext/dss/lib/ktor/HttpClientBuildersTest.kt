@@ -139,8 +139,9 @@ class HttpClientBuildersTest {
   /**
    * The pauses are what fit the retries into a webhook's budget. Ktor waits `base^(retry - 1) × baseDelayMs`, capped
    * at `maxDelayMs`, plus a random `[0, randomizationMs)`: with a base delay of 50 ms that is 50, 100 and 200 (the cap,
-   * four times the base), plus less than 25 each, so 350 to 422 ms in all. Below 350 the pauses no longer double;
-   * seconds would mean the cap or the random part no longer holds (Ktor's defaults add up to a second per retry).
+   * four times the base), plus less than 25 each, so 350 to 422 ms in all. Below 350 the pauses no longer double.
+   * The upper bound is loose, because the suite runs classes in parallel: it only has to tell our pauses from Ktor's
+   * defaults, which come to about seven seconds for three retries.
    */
   @Test
   fun `the monolith client doubles its pause between retries`() {
@@ -153,7 +154,7 @@ class HttpClientBuildersTest {
         assert(response.status == HttpStatusCode.OK)
         assert(upstream.connectionCount == 1 + MONOLITH_MAX_RETRIES)
         assert(elapsed >= 350.milliseconds)
-        assert(elapsed < 2.seconds)
+        assert(elapsed < 5.seconds)
       } finally {
         client.close()
       }

@@ -9,6 +9,8 @@ import dropnext.dss.lib.shopify.graphql.ShopifyCatalogEntry
 import dropnext.dss.lib.shopify.graphql.ShopifyCatalogPage
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.testutil.fake.FakeShopifyGraphqlService
+import dropnext.dss.testutil.fixture.standardBucket
+import dropnext.dss.testutil.fixture.throttledError
 import dropnext.dss.testutil.helper.failureReason
 import dropnext.dss.testutil.helper.successValue
 import kotlin.time.Duration
@@ -31,7 +33,7 @@ class ReadShopifyCatalogTest {
   private fun page(vararg entries: ShopifyCatalogEntry, next: String? = null, budget: ShopifyRateBudget? = null) =
     Success(ShopifyCatalogPage(entries = entries.toList(), nextCursor = next, rateBudget = budget))
 
-  private val fullBucket = ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = 1000.0, restoreRate = 50.0)
+  private val fullBucket = standardBucket()
 
   @Test
   fun `the walk follows the cursor to the end and groups variants under their products`() = runBlocking {
@@ -93,7 +95,7 @@ class ReadShopifyCatalogTest {
 
   @Test
   fun `a throttled page is waited out and asked for again`() = runBlocking {
-    val throttled = Failure(ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED")))
+    val throttled = Failure(throttledError())
     val shopify = FakeShopifyGraphqlService().apply {
       productVariantIdsPageResultQueue += page(entry(1, 11), next = "c1")
       productVariantIdsPageResultQueue += throttled
@@ -124,7 +126,7 @@ class ReadShopifyCatalogTest {
 
   @Test
   fun `a page that keeps being throttled fails the walk after the retries run out`() = runBlocking {
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"))
+    val throttled = throttledError()
     val shopify = FakeShopifyGraphqlService().apply { productVariantIdsPageResult = Failure(throttled) }
 
     val result = readShopifyCatalog(shopify, pageRetries = 2, pause = recordPause)
@@ -237,7 +239,7 @@ class ReadShopifyCatalogTest {
   @Test
   fun `a throttled page waits for the refill its own answer reports`() = runBlocking {
     val empty = fullBucket.copy(currentlyAvailable = 0.0)
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"), rateBudget = empty)
+    val throttled = throttledError(empty)
     val shopify = FakeShopifyGraphqlService().apply {
       productVariantIdsPageResultQueue += Failure(throttled)
       productVariantIdsPageResultQueue += page(entry(1, 11))
@@ -252,7 +254,7 @@ class ReadShopifyCatalogTest {
   @Test
   fun `a throttled page that reports no budget waits for the refill the last page reported`() = runBlocking {
     val low = fullBucket.copy(currentlyAvailable = 400.0)
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"))
+    val throttled = throttledError()
     val shopify = FakeShopifyGraphqlService().apply {
       // Above the floor, so no pacing wait after this page: only the retry waits.
       productVariantIdsPageResultQueue += page(entry(1, 11), next = "c1", budget = fullBucket)
@@ -270,7 +272,7 @@ class ReadShopifyCatalogTest {
   /** A refill already done leaves the backoff: a retryable failure is never asked again at once. */
   @Test
   fun `a throttled page whose bucket is already refilled still waits the backoff`() = runBlocking {
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"), rateBudget = fullBucket)
+    val throttled = throttledError(fullBucket)
     val shopify = FakeShopifyGraphqlService().apply {
       productVariantIdsPageResultQueue += Failure(throttled)
       productVariantIdsPageResultQueue += page(entry(1, 11))

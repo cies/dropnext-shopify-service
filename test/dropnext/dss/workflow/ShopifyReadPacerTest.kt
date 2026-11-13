@@ -5,6 +5,8 @@ import dev.forkhandles.result4k.Success
 import dropnext.dss.domain.ShopifyRateBudget
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyResult
+import dropnext.dss.testutil.fixture.standardBucket
+import dropnext.dss.testutil.fixture.throttledError
 import dropnext.dss.testutil.helper.failureReason
 import dropnext.dss.testutil.helper.successValue
 import kotlin.time.Duration
@@ -18,9 +20,6 @@ class ShopifyReadPacerTest {
   /** Records what the pacer would have waited, so no test waits. */
   private val pauses = mutableListOf<Duration>()
   private val pacer = ShopifyReadPacer(floor = 0.5, retries = 2, pause = { pauses.add(it) })
-
-  private fun bucket(available: Double) =
-    ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = available, restoreRate = 50.0)
 
   /** Each call answers the next of [answers], the last one for every later call; the budget travels with a success. */
   private class Answers(vararg answers: ShopifyResult<ShopifyRateBudget?>) {
@@ -38,19 +37,19 @@ class ShopifyReadPacerTest {
 
   @Test
   fun `a first read waits for nothing and remembers the budget it was answered with`() = runBlocking {
-    val answered = pacer.readFrom(Answers(Success(bucket(900.0))))
+    val answered = pacer.readFrom(Answers(Success(standardBucket(900.0))))
 
-    assert(answered.successValue() == bucket(900.0))
-    assert(pacer.budget == bucket(900.0))
+    assert(answered.successValue() == standardBucket(900.0))
+    assert(pacer.budget == standardBucket(900.0))
     assert(pauses.isEmpty())
   }
 
   /** The other half of the bucket is the shop's live traffic's. */
   @Test
   fun `a read after an answer that left the bucket under the floor waits for the refill first`() = runBlocking {
-    pacer.readFrom(Answers(Success(bucket(300.0))))
+    pacer.readFrom(Answers(Success(standardBucket(300.0))))
 
-    pacer.readFrom(Answers(Success(bucket(700.0))))
+    pacer.readFrom(Answers(Success(standardBucket(700.0))))
 
     // 200 points short of half, at 50 a second.
     assert(pauses == listOf(4.seconds))
@@ -63,14 +62,12 @@ class ShopifyReadPacerTest {
    */
   @Test
   fun `a throttled read is asked again once the bucket holds what the query costs`() = runBlocking {
-    val throttled = ShopifyError.GraphqlError(
-      "Throttled", codes = listOf("THROTTLED"), rateBudget = bucket(600.0), requestedCost = 800,
-    )
-    val answers = Answers(Failure(throttled), Success(bucket(10.0)))
+    val throttled = throttledError(standardBucket(600.0), requestedCost = 800)
+    val answers = Answers(Failure(throttled), Success(standardBucket(10.0)))
 
     val answered = pacer.readFrom(answers)
 
-    assert(answered.successValue() == bucket(10.0))
+    assert(answered.successValue() == standardBucket(10.0))
     assert(answers.calls == 2)
     assert(pauses == listOf(4.seconds))
   }
@@ -114,11 +111,11 @@ class ShopifyReadPacerTest {
   /** A refusal reports the bucket as it is now, which is newer than what the last success said. */
   @Test
   fun `the budget a refusal reports replaces the one the last success reported`() = runBlocking {
-    pacer.readFrom(Answers(Success(bucket(900.0))))
-    val tooCostly = ShopifyError.GraphqlError("Too costly", codes = listOf("MAX_COST_EXCEEDED"), rateBudget = bucket(100.0))
+    pacer.readFrom(Answers(Success(standardBucket(900.0))))
+    val tooCostly = ShopifyError.GraphqlError("Too costly", codes = listOf("MAX_COST_EXCEEDED"), rateBudget = standardBucket(100.0))
 
     pacer.readFrom(Answers(Failure(tooCostly)))
 
-    assert(pacer.budget == bucket(100.0))
+    assert(pacer.budget == standardBucket(100.0))
   }
 }

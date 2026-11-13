@@ -1,6 +1,5 @@
 package dropnext.dss.handler
 
-import dropnext.dss.contract.ApiError
 import dropnext.dss.lib.json.AppJson
 import dropnext.dss.lib.ktor.DssError
 import dropnext.dss.lib.ktor.installJsonContentNegotiation
@@ -9,7 +8,7 @@ import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlServiceFactory
 import dropnext.dss.testutil.fake.FakeShopifyGraphqlService
 import dropnext.dss.testutil.fake.FakeShopifyGraphqlServiceFactory
 import dropnext.dss.testutil.fixture.ACME_SHOP
-import io.ktor.client.call.body
+import dropnext.dss.testutil.helper.errorMessage
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation as ClientContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.statement.HttpResponse
@@ -65,7 +64,7 @@ class ShopifyServiceOrRespondTest {
     resolving(FakeShopifyGraphqlServiceFactory(service = null)) { response ->
       assert(resolved == null)
       assert(response.status == HttpStatusCode.Unauthorized)
-      assert(response.body<ApiError>().error == DssError.MissingShopifyAdminToken.message)
+      assert(response.errorMessage() == DssError.MissingShopifyAdminToken.message)
     }
   }
 
@@ -75,7 +74,7 @@ class ShopifyServiceOrRespondTest {
     resolving(FakeShopifyGraphqlServiceFactory(tokenSourceUnavailable = true)) { response ->
       assert(resolved == null)
       assert(response.status == HttpStatusCode.BadGateway)
-      assert(response.body<ApiError>().error == DssError.ShopifyAdminTokenUnavailable.message)
+      assert(response.errorMessage() == DssError.ShopifyAdminTokenUnavailable.message)
     }
   }
 }

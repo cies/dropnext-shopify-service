@@ -1,9 +1,9 @@
 package dropnext.dss.lib.shopify.graphql
 
 import dropnext.dss.domain.ShopifyQueryCost
-import dropnext.dss.domain.ShopifyRateBudget
 import dropnext.dss.testutil.fixture.ACME_SHOP
 import dropnext.dss.testutil.fixture.OTHER_SHOP
+import dropnext.dss.testutil.fixture.standardBucket
 import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
 import dropnext.dss.testutil.helper.MutableTimeSource
 import dropnext.dss.testutil.helper.capturingLogs
@@ -15,7 +15,7 @@ import org.junit.jupiter.api.parallel.ResourceLock
 @ResourceLock(GLOBAL_LOG_REGISTRY)
 class ShopifyQueryCostReporterTest {
 
-  private val budget = ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = 640.0, restoreRate = 50.0)
+  private val budget = standardBucket(640.0)
 
   private fun cost(requested: Int) = ShopifyQueryCost(requested = requested, actual = 104, budget = budget)
 

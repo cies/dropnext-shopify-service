@@ -4,7 +4,6 @@ import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.DssDependencies
 import dropnext.dss.boot.config.Config
-import dropnext.dss.contract.ApiError
 import dropnext.dss.contract.ObsoleteShopifyWebhookRow
 import dropnext.dss.contract.RegisterShopifyWebhooksRequest
 import dropnext.dss.contract.RegisterShopifyWebhooksResponse
@@ -31,16 +30,15 @@ import dropnext.dss.testutil.fixture.testDependencies
 import dropnext.dss.testutil.fixture.webhookSubscriptionStatus
 import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
 import dropnext.dss.testutil.helper.capturingLogs
+import dropnext.dss.testutil.helper.errorMessage
+import dropnext.dss.testutil.helper.postJson
 import dropnext.dss.testutil.helper.withDssApp
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.post
-import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.contentType
 import io.ktor.http.encodeURLParameter
 import java.time.Clock
 import java.time.Instant
@@ -75,7 +73,7 @@ class ShopifyStoreHandlersTest {
   fun `store status without a shopify_subdomain parameter is a 400`() = withDssApp(deps(), authenticateAsMonolith = true) { client ->
     val r = client.get(Paths.storesShopifyStatus)
     assert(r.status == HttpStatusCode.BadRequest)
-    assert(r.body<ApiError>().error == "Missing shopify_subdomain")
+    assert(r.errorMessage() == "Missing shopify_subdomain")
   }
 
   /** A path or a fragment smuggled into the value cuts it short of `.myshopify.com`, so nothing is looked up. */
@@ -86,7 +84,7 @@ class ShopifyStoreHandlersTest {
       malformedSubdomains.forEach { malformed ->
         val r = client.getStoreStatus(malformed)
         assert(r.status == HttpStatusCode.BadRequest)
-        assert(r.body<ApiError>().error == "Invalid shopify_subdomain: not a valid Shopify domain")
+        assert(r.errorMessage() == "Invalid shopify_subdomain: not a valid Shopify domain")
       }
     }
     assert(monolith.getStoreCalls.isEmpty())
@@ -108,7 +106,7 @@ class ShopifyStoreHandlersTest {
     withDssApp(deps(tokenSourceUnavailable = true), authenticateAsMonolith = true) { client ->
       val r = client.getStoreStatus()
       assert(r.status == HttpStatusCode.BadGateway)
-      assert(r.body<ApiError>().error == DssError.ShopifyAdminTokenUnavailable.message)
+      assert(r.errorMessage() == DssError.ShopifyAdminTokenUnavailable.message)
     }
 
   @Test
@@ -281,7 +279,7 @@ class ShopifyStoreHandlersTest {
       val r = client.getStoreStatus()
       assert(r.status == HttpStatusCode.BadGateway)
       // The token lookup's own 502 names the monolith; this one has to name the scan.
-      assert(r.body<ApiError>().error == "could not list the shop's webhook subscriptions")
+      assert(r.errorMessage() == "could not list the shop's webhook subscriptions")
     }
   }
 
@@ -418,12 +416,9 @@ class ShopifyStoreHandlersTest {
 
   @Test
   fun `webhook registration with a body that is not JSON is a 400`() = withDssApp(deps(), authenticateAsMonolith = true) { client ->
-    val r = client.post(Paths.storesShopifyWebhooksRegister) {
-      contentType(ContentType.Application.Json)
-      setBody("{ this is not json")
-    }
+    val r = client.postJson(Paths.storesShopifyWebhooksRegister, "{ this is not json")
     assert(r.status == HttpStatusCode.BadRequest)
-    assert(r.body<ApiError>().error.startsWith("invalid request body: "))
+    assert(r.errorMessage().startsWith("invalid request body: "))
   }
 
   /** The one case that proves the validator is registered for this body. */
@@ -433,7 +428,7 @@ class ShopifyStoreHandlersTest {
     withDssApp(deps(monolith = monolith), authenticateAsMonolith = true) { client ->
       val r = client.postRegisterWebhooks("  ")
       assert(r.status == HttpStatusCode.BadRequest)
-      assert(r.body<ApiError>().error == "shopify_subdomain is required")
+      assert(r.errorMessage() == "shopify_subdomain is required")
       assert(monolith.getStoreCalls.isEmpty())
     }
   }
@@ -445,7 +440,7 @@ class ShopifyStoreHandlersTest {
       malformedSubdomains.forEach { malformed ->
         val r = client.postRegisterWebhooks(malformed)
         assert(r.status == HttpStatusCode.BadRequest)
-        assert(r.body<ApiError>().error == "Invalid shopify_subdomain: not a valid Shopify domain")
+        assert(r.errorMessage() == "Invalid shopify_subdomain: not a valid Shopify domain")
       }
     }
     assert(monolith.getStoreCalls.isEmpty())
@@ -468,7 +463,7 @@ class ShopifyStoreHandlersTest {
     withDssApp(deps(shopify = shopify, tokenSourceUnavailable = true), authenticateAsMonolith = true) { client ->
       val r = client.postRegisterWebhooks()
       assert(r.status == HttpStatusCode.BadGateway)
-      assert(r.body<ApiError>().error == DssError.ShopifyAdminTokenUnavailable.message)
+      assert(r.errorMessage() == DssError.ShopifyAdminTokenUnavailable.message)
       assert(shopify.webhookSubscriptionsCalls.isEmpty())
     }
   }
@@ -556,7 +551,7 @@ class ShopifyStoreHandlersTest {
     withDssApp(deps(tokens = tokens, shopify = shopify), authenticateAsMonolith = true) { client ->
       val r = client.postRegisterWebhooks()
       assert(r.status == HttpStatusCode.BadGateway)
-      assert(r.body<ApiError>().error == "could not list the shop's webhook subscriptions")
+      assert(r.errorMessage() == "could not list the shop's webhook subscriptions")
       assert(shopify.registerWebhookCalls.isEmpty())
       assert(shopify.deleteWebhookSubscriptionCalls.isEmpty())
     }
@@ -572,7 +567,7 @@ class ShopifyStoreHandlersTest {
     withDssApp(deps(tokens = tokens, shopify = shopify, monolith = monolith), authenticateAsMonolith = true) { client ->
       val r = client.postRegisterWebhooks()
       assert(r.status == HttpStatusCode.Forbidden)
-      assert(r.body<ApiError>().error == DssError.ShopifyAccessScopeMissing(listOf("read_orders")).message)
+      assert(r.errorMessage() == DssError.ShopifyAccessScopeMissing(listOf("read_orders")).message)
       assert(shopify.registerWebhookCalls.isEmpty())
     }
     val reported = monolith.postShopifyAccessProblemCalls.single()
@@ -589,7 +584,7 @@ class ShopifyStoreHandlersTest {
     withDssApp(deps(tokens = tokens, shopify = shopify, monolith = monolith), authenticateAsMonolith = true) { client ->
       val r = client.postRegisterWebhooks()
       assert(r.status == HttpStatusCode.Unauthorized)
-      assert(r.body<ApiError>().error == DssError.ShopifyAdminTokenRejected(401).message)
+      assert(r.errorMessage() == DssError.ShopifyAdminTokenRejected(401).message)
       assert(shopify.registerWebhookCalls.isEmpty())
     }
     val reported = monolith.postShopifyAccessProblemCalls.single()
@@ -617,10 +612,7 @@ class ShopifyStoreHandlersTest {
     get("${Paths.storesShopifyStatus}?shopify_subdomain=${shopifySubdomain.encodeURLParameter()}")
 
   private suspend fun HttpClient.postRegisterWebhooks(shopifySubdomain: String = "acme"): HttpResponse =
-    post(Paths.storesShopifyWebhooksRegister) {
-      contentType(ContentType.Application.Json)
-      setBody(RegisterShopifyWebhooksRequest(shopifySubdomain))
-    }
+    postJson(Paths.storesShopifyWebhooksRegister, RegisterShopifyWebhooksRequest(shopifySubdomain))
 
   private suspend fun HttpResponse.storeStatus(): ShopifyStoreStatusResponse = body()
 

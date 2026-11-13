@@ -163,7 +163,7 @@ class WebhookDeliveryReportTest {
   }
 
   @Test
-  fun `an unreadable Shopify answer is labelled without the body its decoder quoted`() {
+  fun `an unreadable Shopify answer is labeled without the body its decoder quoted`() {
     val unreadable = report(WebhookMirrorOutcome.ShopifyFailed(ShopifyError.Undecodable("JSON input: {\"email\":\"jane@example.com\"}")))
     assert(unreadable.errorLabel == "shopify_undecodable")
     assert("jane@example.com" !in unreadable.logLine(200))

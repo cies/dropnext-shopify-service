@@ -27,7 +27,7 @@ class PlanCancelsTest {
   private fun openStatus(open: Int) = if (open > 0) FulfillmentOrderStatus.OPEN else FulfillmentOrderStatus.CLOSED
 
   private fun shipment(trackingNumber: String, vararg lines: Pair<Long, Int>) =
-    Shipment(trackingNumber, carrier = null, trackingUrl = null, lineItems = lines.map { (variantId, quantity) -> ShipmentLineItem(variantId, quantity) })
+    Shipment(trackingNumber, trackingCompany = null, trackingUrl = null, lineItems = lines.map { (variantId, quantity) -> ShipmentLineItem(variantId, quantity) })
 
   private fun content(vararg lines: Pair<Long, Int>) = PackageContent.Known(mapOf(*lines))
 

@@ -43,7 +43,7 @@ For each spec file follow these steps:
 
 1. Clear the context *only* if more than 60%.
 2. **Red**: Write failing tests FIRST for any change touching handlers, Graphql operations, mappers, or workflows.
-Follow the existing test flavours, cheapest first (pure unit → fake-backed → wire-level; see `.claude/rules/tests.md`).
+Follow the existing test flavors, cheapest first (pure unit → fake-backed → wire-level; see `.claude/rules/tests.md`).
 Each new source file gets a corresponding test file mirroring the `src/` → `test/` structure. Nothing enforces that
 direction: `TestSuiteArchitectureTest` only checks that every test file has a source counterpart, so a source file
 without a test is caught by review, not by the build.

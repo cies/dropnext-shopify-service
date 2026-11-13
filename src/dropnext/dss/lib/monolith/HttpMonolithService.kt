@@ -35,7 +35,6 @@ import io.ktor.http.contentType
 import java.io.IOException
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.JsonObject
 
 
 /**
@@ -148,13 +147,6 @@ class HttpMonolithService(
       }
     }) { response, body ->
       response.decodeOk(body, ShopifyAccessProblemResponse.serializer()) { it }
-    }
-
-  override suspend fun getOpenApiDocument(): MonolithResult<JsonObject> =
-    monolithCall({
-      httpClient.get(url(OutBoundMonolithDocumentPaths.openApiJson)) { applyDefaults() }
-    }) { response, body ->
-      response.decodeOk(body, JsonObject.serializer()) { it }
     }
 }
 

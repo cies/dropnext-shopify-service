@@ -31,7 +31,7 @@ class CalculateShopifyMutationsTest {
     assert(mutations.size == 1)
     val create = mutations.single() as ShopifyMutation.FulfillmentCreate
     assert(create.trackingNumber == "1Z999")
-    assert(create.carrier == "UPS")
+    assert(create.trackingCompany == "UPS")
     assert(create.lineItems.single().quantity == 1)
     assert(create.lineItems.single().fulfillmentOrderId == "gid://shopify/FulfillmentOrder/301")
     assert(create.lineItems.single().lineItemId == "gid://shopify/FulfillmentOrderLineItem/401")
@@ -57,7 +57,7 @@ class CalculateShopifyMutationsTest {
           ),
         ),
         trackingNumber = "TRK-A",
-        carrier = "UPS",
+        trackingCompany = "UPS",
         trackingUrl = "https://carrier.test/track/TRK-A",
         notifyCustomer = true,
       ),

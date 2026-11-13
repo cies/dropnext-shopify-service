@@ -1,7 +1,6 @@
 import com.expediagroup.graphql.plugin.gradle.config.GraphQLSerializer
 import com.expediagroup.graphql.plugin.gradle.graphql
 import groovy.json.JsonSlurper
-import org.gradle.api.JavaVersion.VERSION_25
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
@@ -28,13 +27,6 @@ plugins {
   jacoco
 
   application
-}
-
-buildscript {
-  repositories {
-    mavenCentral()
-    gradlePluginPortal()
-  }
 }
 
 kotlin {
@@ -138,11 +130,6 @@ tasks {
       // no longer calls it — drop this line, and if `./gradlew test` stays quiet it is no longer needed.
       "--sun-misc-unsafe-memory-access=allow",
     )
-  }
-
-  java {
-    sourceCompatibility = VERSION_25
-    targetCompatibility = VERSION_25
   }
 }
 
@@ -497,8 +484,8 @@ tasks.named("compileKotlin") {
 // Compares the checked-in copy with the document the sibling monolith checkout last rendered
 // (`./gradlew renderDssOpenApi` there writes `build/dss-openapi/openapi.json`), printing every difference and
 // failing only on a breaking one, so the additive change the monolith deploys first keeps this build green.
-// The comparison is the one the service runs at startup, so the task runs it from the main classpath rather than
-// reimplementing it here. It reads two files: it never builds the monolith, never reaches the network and never
+// The comparison is Kotlin in `lib/monolith/drift/`, so the task runs it from the main classpath, where its tests
+// live too. It reads two files: it never builds the monolith, never reaches the network and never
 // rewrites the copy. Without the sibling (CI for this repo alone, the Docker build) it skips with a reason.
 val checkMonolithContractCopy by tasks.registering(JavaExec::class) {
   group = "verification"

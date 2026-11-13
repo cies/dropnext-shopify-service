@@ -67,7 +67,7 @@ class MirrorWithinBudgetTest {
     assert(testScheduler.currentTime == 4.seconds.inWholeMilliseconds)
   }
 
-  /** Cancelling a write already on the wire would discard a commit the monolith may just have made. */
+  /** Canceling a write already on the wire would discard a commit the monolith may just have made. */
   @Test
   fun `a write already sent when the budget ends is given its grace and still counts`() = runTest {
     val monolith = FakeMonolithService().apply { writeDelay = 1.seconds }

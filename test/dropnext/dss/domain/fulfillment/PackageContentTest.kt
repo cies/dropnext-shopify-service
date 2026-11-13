@@ -31,7 +31,7 @@ class PackageContentTest {
   fun `a shipment and a fulfillment of the same package are the same, whatever the order of their lines`() {
     val shipment = Shipment(
       trackingNumber = "T1",
-      carrier = null,
+      trackingCompany = null,
       trackingUrl = null,
       lineItems = listOf(ShipmentLineItem(202L, 1), ShipmentLineItem(101L, 1), ShipmentLineItem(101L, 1)),
     )

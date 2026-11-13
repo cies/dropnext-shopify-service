@@ -124,6 +124,15 @@ class EffectShopifyMutationsTest {
     assert(!call.notifyCustomer)
   }
 
+  /** The plan keeps the number as the monolith sent it, for the report; Shopify builds its tracking link from it. */
+  @Test
+  fun `the tracking number of a create reaches the service trimmed`() = runBlocking {
+    val fake = FakeShopifyGraphqlService()
+    fake.createFulfillmentResult = Success(ShopifyFulfillmentId(1L))
+    effectShopifyMutations(fake, listOf(createMutation(tracking = " TRK-X ")), ShipmentSyncBudget.unlimited())
+    assert(fake.createFulfillmentCalls.single().tracking.number == "TRK-X")
+  }
+
   /** The effect step decides nothing: whether Shopify emails the customer is the plan's call. */
   @Test
   fun `the customer notification of a create reaches the service as planned`() = runBlocking {
@@ -169,7 +178,7 @@ class EffectShopifyMutationsTest {
       ),
     ),
     trackingNumber = tracking,
-    carrier = "UPS",
+    trackingCompany = "UPS",
     trackingUrl = trackingUrl,
     notifyCustomer = notifyCustomer,
   )

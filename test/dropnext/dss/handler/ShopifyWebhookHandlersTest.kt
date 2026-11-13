@@ -59,6 +59,9 @@ class ShopifyWebhookHandlersTest {
 
   private val order1001Body = """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}"""
 
+  /** A product delivery as subscribed, id-only: the product itself is loaded from Shopify. */
+  private fun productBody(id: Long) = """{"id":$id,"admin_graphql_api_id":"gid://shopify/Product/$id","domain":"acme.myshopify.com"}"""
+
   @Test
   fun `rejects request with missing HMAC header as 401`() = withDssApp(testDependencies()) { client ->
     val r = client.post(Paths.webhooksShopify) {
@@ -172,10 +175,7 @@ class ShopifyWebhookHandlersTest {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService().apply { orderForDssResult = Success(minimalOrder()) }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "orders/create",
-        """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("orders/create", order1001Body)
       assert(r.status == HttpStatusCode.OK)
       val forwarded = monolith.createOrderCalls.single()
       assert(forwarded.shopifyOrderId == 1001L)
@@ -191,10 +191,7 @@ class ShopifyWebhookHandlersTest {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService().apply { orderForDssResult = Success(orderWithoutFulfillmentOrders()) }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "orders/create",
-        """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("orders/create", order1001Body)
       assert(r.status == HttpStatusCode.OK)
       assert(r.body<WebhookDeliveryResponse>().outcome == "mirrored")
       assert(monolith.createOrderCalls.single().lineItems.single().productVariantId == 101L)
@@ -210,10 +207,7 @@ class ShopifyWebhookHandlersTest {
       productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "501", variantId = "9001"), "EUR"))
     }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "products/create",
-        """{"id":501,"admin_graphql_api_id":"gid://shopify/Product/501","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("products/create", productBody(501))
       assert(r.status == HttpStatusCode.OK)
       assert(shopify.productByIdCalls.single() == "gid://shopify/Product/501")
       val upsert = monolith.upsertProductVariantsCalls.single()
@@ -230,10 +224,7 @@ class ShopifyWebhookHandlersTest {
       productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "502", variantId = "9002"), "USD"))
     }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "products/update",
-        """{"id":502,"admin_graphql_api_id":"gid://shopify/Product/502","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("products/update", productBody(502))
       assert(r.status == HttpStatusCode.OK)
       assert(monolith.upsertProductVariantsCalls.single().productVariants.single().productVariantId == 9002L)
     }
@@ -245,10 +236,7 @@ class ShopifyWebhookHandlersTest {
     // The fake's default productByIdResult is a successful `null`.
     val shopify = FakeShopifyGraphqlService()
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "products/create",
-        """{"id":999,"admin_graphql_api_id":"gid://shopify/Product/999","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("products/create", productBody(999))
       assert(r.status == HttpStatusCode.OK)
       assert(shopify.productByIdCalls.size == 1)
       assert(monolith.upsertProductVariantsCalls.isEmpty())
@@ -298,10 +286,7 @@ class ShopifyWebhookHandlersTest {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService()
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "orders/updated",
-        """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("orders/updated", order1001Body)
       assert(r.status == HttpStatusCode.OK)
       assert(monolith.createOrderCalls.isEmpty())
       assert(r.body<WebhookDeliveryResponse>().reason == "topic_not_mirrored")
@@ -319,10 +304,7 @@ class ShopifyWebhookHandlersTest {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService().apply { orderForDssResult = Failure(ShopifyError.TokenRejected(401)) }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "orders/create",
-        """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("orders/create", order1001Body)
       assert(r.status == HttpStatusCode.OK)
       assert(r.body<WebhookDeliveryResponse>().error == "shopify_token_rejected")
       assert(monolith.createOrderCalls.isEmpty())
@@ -337,10 +319,7 @@ class ShopifyWebhookHandlersTest {
     val monolith = FakeMonolithService().apply { createOrderStatus = 503 }
     val shopify = FakeShopifyGraphqlService().apply { orderForDssResult = Success(minimalOrder()) }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "orders/create",
-        """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("orders/create", order1001Body)
       assert(r.status == HttpStatusCode.BadGateway)
       assert(monolith.createOrderCalls.size == 1)
     }
@@ -351,10 +330,7 @@ class ShopifyWebhookHandlersTest {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService().apply { productByIdResult = Failure(ShopifyError.Network("connection reset")) }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "products/update",
-        """{"id":502,"admin_graphql_api_id":"gid://shopify/Product/502","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("products/update", productBody(502))
       assert(r.status == HttpStatusCode.BadGateway)
       assert(monolith.upsertProductVariantsCalls.isEmpty())
     }
@@ -371,10 +347,7 @@ class ShopifyWebhookHandlersTest {
       productByIdResult = Failure(ShopifyError.Truncated("product.variants", 100))
     }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "products/update",
-        """{"id":502,"admin_graphql_api_id":"gid://shopify/Product/502","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("products/update", productBody(502))
       assert(r.status == HttpStatusCode.OK)
       assert(r.body<WebhookDeliveryResponse>().error == "shopify_truncated")
       assert(monolith.upsertProductVariantsCalls.isEmpty())
@@ -387,10 +360,7 @@ class ShopifyWebhookHandlersTest {
     val monolith = FakeMonolithService().apply { createOrderStatus = 400 }
     val shopify = FakeShopifyGraphqlService().apply { orderForDssResult = Success(minimalOrder()) }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "orders/create",
-        """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("orders/create", order1001Body)
       assert(r.status == HttpStatusCode.OK)
       assert(monolith.createOrderCalls.size == 1)
     }
@@ -427,10 +397,7 @@ class ShopifyWebhookHandlersTest {
     }
     val lines = capturingLogs {
       withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-        val r = client.signedWebhook(
-          "products/update",
-          """{"id":502,"admin_graphql_api_id":"gid://shopify/Product/502","domain":"acme.myshopify.com"}""",
-        )
+        val r = client.signedWebhook("products/update", productBody(502))
         assert(r.status == HttpStatusCode.BadGateway)
       }
     }
@@ -445,10 +412,7 @@ class ShopifyWebhookHandlersTest {
   fun `orders_create whose token the monolith could not be asked for is answered 502 so Shopify redelivers`() {
     val monolith = FakeMonolithService()
     withDssApp(testDependencies(monolith = monolith, tokenSourceUnavailable = true)) { client ->
-      val r = client.signedWebhook(
-        "orders/create",
-        """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("orders/create", order1001Body)
       assert(r.status == HttpStatusCode.BadGateway)
       assert(monolith.createOrderCalls.isEmpty())
     }
@@ -466,10 +430,7 @@ class ShopifyWebhookHandlersTest {
       orderForDssDelay = 2.seconds
     }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify, webhookMirrorBudget = 50.milliseconds, webhookWriteGrace = 5.seconds)) { client ->
-      val r = client.signedWebhook(
-        "orders/create",
-        """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("orders/create", order1001Body)
       assert(r.status == HttpStatusCode.BadGateway)
       assert(monolith.createOrderCalls.isEmpty())
     }
@@ -485,13 +446,12 @@ class ShopifyWebhookHandlersTest {
       orderForDssGate = gate
     }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify, webhookMirrorSlots = Semaphore(1))) { client ->
-      val body = """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}"""
       coroutineScope {
-        val first = async { client.signedWebhook("orders/create", body) }
+        val first = async { client.signedWebhook("orders/create", order1001Body) }
         // The first delivery holds the one slot once it is inside its order load, waiting at the gate.
         assert(awaitUntil { shopify.orderForDssCalls.isNotEmpty() })
 
-        val second = client.signedWebhook("orders/create", body)
+        val second = client.signedWebhook("orders/create", order1001Body)
         assert(second.status == HttpStatusCode.BadGateway)
         assert(shopify.orderForDssCalls.size == 1)
 
@@ -514,10 +474,7 @@ class ShopifyWebhookHandlersTest {
     val shopify = FakeShopifyGraphqlService().apply { orderForDssResult = Failure(denied) }
     val lines = capturingLogs {
       withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-        val r = client.signedWebhook(
-          "orders/create",
-          """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
-        )
+        val r = client.signedWebhook("orders/create", order1001Body)
         assert(r.status == HttpStatusCode.BadGateway)
       }
     }
@@ -657,10 +614,7 @@ class ShopifyWebhookHandlersTest {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService().apply { orderForDssResult = Success(minimalOrder()) }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
-      val r = client.signedWebhook(
-        "orders/create",
-        """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
-      )
+      val r = client.signedWebhook("orders/create", order1001Body)
       assert(r.body<WebhookDeliveryResponse>() == WebhookDeliveryResponse(outcome = "mirrored", traceId = r.headers["X-Trace-Id"]))
     }
   }
@@ -705,7 +659,7 @@ class ShopifyWebhookHandlersTest {
       withDssApp(testDependencies(shopify = shopify, clock = Clock.fixed(receivedAt, ZoneOffset.UTC))) { client ->
         client.signedWebhook(
           "orders/create",
-          """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
+          order1001Body,
           triggeredAt = "2026-09-16T09:59:59.250Z",
         )
       }
@@ -728,10 +682,7 @@ class ShopifyWebhookHandlersTest {
     }
     val lines = capturingLogs {
       withDssApp(testDependencies(shopifyGraphqlServiceFactory = factory, webhookTimeSource = timeSource)) { client ->
-        client.signedWebhook(
-          "orders/create",
-          """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001","domain":"acme.myshopify.com"}""",
-        )
+        client.signedWebhook("orders/create", order1001Body)
       }
     }
     assert("took_ms=250" in lines.single { "Webhook done" in it })

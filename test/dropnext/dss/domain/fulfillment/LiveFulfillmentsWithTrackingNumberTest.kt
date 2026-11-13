@@ -22,6 +22,16 @@ class LiveFulfillmentsWithTrackingNumberTest {
     assert(liveFulfillmentsWithTrackingNumber(order, "TRK-A").isEmpty())
   }
 
+  /** A fulfillment service's refused or failed request names no package on the order either. */
+  @Test
+  fun `leaves out a fulfillment in error or failure`() {
+    val order = orderWithFulfillments(
+      fulfillment(8000L, listOf("TRK-A"), status = FulfillmentStatus.ERROR),
+      fulfillment(8001L, listOf("TRK-A"), status = FulfillmentStatus.FAILURE),
+    )
+    assert(liveFulfillmentsWithTrackingNumber(order, "TRK-A").isEmpty())
+  }
+
   @Test
   fun `of a cancelled and a live fulfillment with the same tracking number only the live one counts`() {
     val order = orderWithFulfillments(

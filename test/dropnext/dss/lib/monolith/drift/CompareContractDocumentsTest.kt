@@ -1,5 +1,6 @@
 package dropnext.dss.lib.monolith.drift
 
+import dropnext.dss.lib.json.MonolithJson
 import dropnext.dss.lib.monolith.drift.ContractElementKind.API_ROOT
 import dropnext.dss.lib.monolith.drift.ContractElementKind.ENUM_VALUE
 import dropnext.dss.lib.monolith.drift.ContractElementKind.OPERATION
@@ -14,9 +15,12 @@ import dropnext.dss.testutil.fixture.ORDERS_PATH
 import dropnext.dss.testutil.fixture.ORDER_SCHEMAS
 import dropnext.dss.testutil.fixture.STORES_PATH
 import dropnext.dss.testutil.fixture.contractDocument
+import dropnext.dss.testutil.helper.projectRoot
+import java.io.File
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
 
 
@@ -47,13 +51,13 @@ class CompareContractDocumentsTest {
 
   @Test
   fun `the checked-in copy is identical to itself`() {
-    val checkedIn = readCheckedInContractCopy()
+    val checkedIn = checkedInCopy()
     assert(compareContractDocuments(monolith = checkedIn, copy = checkedIn).isIdentical)
   }
 
   @Test
   fun `keys in another order are not a difference`() {
-    val checkedIn = readCheckedInContractCopy()
+    val checkedIn = checkedInCopy()
     assert(compareContractDocuments(monolith = reversedKeys(checkedIn) as JsonObject, copy = checkedIn).isIdentical)
   }
 
@@ -260,6 +264,9 @@ class CompareContractDocumentsTest {
   }
 
   // ---------- helpers ----------
+
+  private fun checkedInCopy(): JsonObject =
+    MonolithJson.parseToJsonElement(File(projectRoot, "src/resources/monolith-dss-openapi.json").readText()).jsonObject
 
   private fun reversedKeys(element: JsonElement): JsonElement = when (element) {
     is JsonObject -> JsonObject(element.entries.reversed().associate { (key, value) -> key to reversedKeys(value) })

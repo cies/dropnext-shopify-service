@@ -3,6 +3,7 @@ package dropnext.dss.workflow
 import dropnext.dss.lib.monolith.MonolithError
 import dropnext.dss.lib.monolith.MonolithErrorBody
 import dropnext.dss.lib.shopify.graphql.ShopifyError
+import dropnext.dss.testutil.fixture.throttledError
 import org.junit.jupiter.api.Test
 
 
@@ -11,7 +12,7 @@ class WebhookMirrorOutcomeTest {
 
   @Test
   fun `a Shopify failure is transient exactly when Shopify's error is retryable`() {
-    assert(WebhookMirrorOutcome.ShopifyFailed(ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"))).isTransient)
+    assert(WebhookMirrorOutcome.ShopifyFailed(throttledError()).isTransient)
     assert(!WebhookMirrorOutcome.ShopifyFailed(ShopifyError.GraphqlError("Too costly", codes = listOf("MAX_COST_EXCEEDED"))).isTransient)
   }
 

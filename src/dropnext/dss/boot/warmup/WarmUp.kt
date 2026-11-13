@@ -14,14 +14,10 @@ import kotlinx.coroutines.Deferred
  * It answers whether the task may take traffic. A [WarmUpVerdict.RefuseTraffic] keeps the gate closed for good and
  * hands its reason to [refuseTraffic]: production exits the process ([exitRefusingTraffic]), so ECS replaces the task
  * and a rolling deploy keeps the old one serving. The default does nothing more, which is what a test wants.
- *
- * [afterReady] is for what nothing waits on, such as a report: it starts once the gate is open, on the same trace id,
- * so it can neither use up [budget] nor hold the gate. It never runs for a task that refuses traffic.
  */
 class WarmUp(
   val budget: Duration,
   val refuseTraffic: (reason: String) -> Unit = {},
-  val afterReady: suspend (traceId: String) -> Unit = {},
   val run: suspend (serverBound: Deferred<Unit>, traceId: String) -> WarmUpVerdict,
 ) {
   companion object {

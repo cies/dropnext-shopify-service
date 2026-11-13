@@ -9,7 +9,6 @@ import dropnext.dss.testutil.fixture.orderWithoutFulfillmentOrders
 import dropnext.dss.testutil.helper.orderToCreateShopifyOrderRequest
 import dropnext.graphql.generated.enums.CountryCode
 import dropnext.graphql.generated.enums.CurrencyCode
-import dropnext.graphql.generated.enums.OrderDisplayFinancialStatus
 import dropnext.graphql.generated.enums.OrderDisplayFulfillmentStatus
 import dropnext.dss.testutil.fixture.COMPLETE_PAGE
 import dropnext.graphql.generated.getorderfordss.LineItem
@@ -39,7 +38,6 @@ class MapOrderForMonolithTest {
       shopifySubdomain = "acme",
       shopifyOrderId = 1001L,
       name = "#1001",
-      financialStatus = "Paid",
       fulfillmentStatus = null,
       createdAt = "2026-04-25T10:30:00Z",
       shippingAddress = ShippingAddress(
@@ -70,12 +68,6 @@ class MapOrderForMonolithTest {
       email = "buyer@example.com",
     )
     assert(mapOrderForMonolith("acme", orderId, order) == MonolithOrderMapping(expected, omittedLineItems = emptyList()))
-  }
-
-  @Test
-  fun `maps financial status to PascalCase`() {
-    val req = orderToCreateShopifyOrderRequest("dropnext-staging", minimalOrder(financial = OrderDisplayFinancialStatus.PAID))
-    assert(req.financialStatus == "Paid")
   }
 
   @Test
@@ -160,36 +152,6 @@ class MapOrderForMonolithTest {
         minimalOrder(fulfillment = OrderDisplayFulfillmentStatus.__UNKNOWN_VALUE),
       )
     assert(req.fulfillmentStatus == null)
-  }
-
-  @Test
-  fun `maps unknown financial status to unknown string`() {
-    val req =
-      orderToCreateShopifyOrderRequest(
-        "dropnext-staging",
-        minimalOrder(financial = OrderDisplayFinancialStatus.__UNKNOWN_VALUE),
-      )
-    assert(req.financialStatus == "Unknown")
-  }
-
-  @Test
-  fun `maps REFUNDED financial status to refunded`() {
-    val req =
-      orderToCreateShopifyOrderRequest(
-        "dropnext-staging",
-        minimalOrder(financial = OrderDisplayFinancialStatus.REFUNDED),
-      )
-    assert(req.financialStatus == "Refunded")
-  }
-
-  @Test
-  fun `maps PARTIALLY_PAID financial status to PartiallyPaid`() {
-    val req =
-      orderToCreateShopifyOrderRequest(
-        "dropnext-staging",
-        minimalOrder(financial = OrderDisplayFinancialStatus.PARTIALLY_PAID),
-      )
-    assert(req.financialStatus == "PartiallyPaid")
   }
 
   @Test

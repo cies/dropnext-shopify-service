@@ -1,7 +1,5 @@
 package dropnext.dss.boot.warmup
 
-import dropnext.dss.lib.slf4j.TRACE_ID_MDC_KEY
-import dropnext.dss.lib.slf4j.withMdcEntries
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStarted
@@ -29,8 +27,6 @@ private val log = KotlinLogging.logger {}
  * when it returns, when its budget ends, when it throws, and when the application is stopped underneath it.
  * The one exception is a warm-up that answers [WarmUpVerdict.RefuseTraffic]: a check proved a shared secret wrong,
  * so every call the task would make fails, and the gate stays closed while [WarmUp.refuseTraffic] ends the process.
- *
- * Once the gate is open, [WarmUp.afterReady] starts on a coroutine of its own, on the trace id minted here for both.
  */
 fun Application.startWarmUp(readiness: Readiness, warmUp: WarmUp) {
   val serverBound = CompletableDeferred<Unit>()
@@ -53,25 +49,10 @@ fun Application.startWarmUp(readiness: Readiness, warmUp: WarmUp) {
             log.error { "Warm-up refuses traffic: ${decided.reason}" }
             warmUp.refuseTraffic(decided.reason)
           }
-          WarmUpVerdict.TakeTraffic -> {
-            readiness.markReady()
-            // In the application's scope, so a stop cancels it; launched on a stopping application, it never starts.
-            started.launch { runAfterReady(warmUp, traceId) }
-          }
+          WarmUpVerdict.TakeTraffic -> readiness.markReady()
         }
       }
     }
-  }
-}
-
-/** What runs after readiness only reports, so a failure of its own is a `warn`, never a reason to touch the gate. */
-private suspend fun runAfterReady(warmUp: WarmUp, traceId: String) = withMdcEntries(TRACE_ID_MDC_KEY to traceId) {
-  try {
-    warmUp.afterReady(traceId)
-  } catch (e: CancellationException) {
-    throw e
-  } catch (e: Throwable) {
-    log.warn(e) { "Warm-up step after readiness threw" }
   }
 }
 

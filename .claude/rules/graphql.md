@@ -9,7 +9,7 @@ paths:
 ---
 # Rules for the Shopify Admin Graphql client
 
-Referenced from `CLAUDE.md` ("Graphql queries").
+Referenced from `CLAUDE.md` ("Where the subsystems are described").
 
 ## Files and codegen
 - One operation per file in `src/resources/`, the file named after the operation it declares
@@ -28,7 +28,7 @@ Referenced from `CLAUDE.md` ("Graphql queries").
 These must agree, and the compiler only checks the first:
 - `endpoint = "https://shopify.dev/admin-graphql-direct-proxy/<version>"` on `tasks.graphqlIntrospectSchema` in
   `build.gradle.kts` (introspection source; codegen itself reads the committed schema, so a build never downloads),
-- `Config.SHOPIFY_API_VERSION` in `config/Config.kt`, the version the service speaks (a constant, not a setting),
+- `Config.SHOPIFY_API_VERSION` in `boot/config/Config.kt`, the version the service speaks (a constant, not a setting),
 - nothing in `test/`: `shopifyGraphqlUrl(port)` and `shopifyAdminGraphqlUrl(shop)` derive the version from
   `Config.SHOPIFY_API_VERSION`. Two literals are deliberate and stay: the URL-shape
   assertion in `OutBoundShopifyOAuthPathsTest`, and the off-default version in
@@ -46,7 +46,7 @@ deprecated API use").
 ## Running operations
 - `ShopifyGraphqlService` is the only place operations are executed. Each method is a single-shot primitive — one per
   `.graphql` file — answering a typed `ShopifyResult<T>` (result4k `Result<T, ShopifyError>`);
-  `HttpShopifyGraphqlService` is the implementation. Multi-step behaviour (scan-then-register, load-then-create) is a
+  `HttpShopifyGraphqlService` is the implementation. Multi-step behavior (scan-then-register, load-then-create) is a
   `workflow/` function composing primitives.
 - The triage happens once, in `HttpShopifyGraphqlService.execute` and the method that owns the payload: a thrown
   transport failure is `ShopifyError.Network`, a body the generated types cannot read is `ShopifyError.Undecodable`,
@@ -70,6 +70,14 @@ deprecated API use").
   which paces and retries runs of reads (the catalog walk, the product fetch) and must never wrap a mutation.
 - `executeCosted` hands every answer's `extensions.cost` to the `ShopifyQueryCostReporter` the factory shares
   between shops, and to the callers that pace themselves as a `ShopifyRateBudget`. Reading it never changes an answer.
+- Page sizes reach an operation as variables, defined once as constants in `lib/shopify/graphql/`. Shopify refuses an
+  operation that declares a variable it does not use, and nothing else in the build would notice, so `ArchitectureTest`
+  checks every `.graphql` file for it.
+- Shopify refuses a query whose *requested* cost is over 1,000 points (`SHOPIFY_QUERY_COST_CAP`), whatever the answer
+  would hold, and nested connections multiply: mind `first:` on a connection inside another one.
+  `ShopifyQueryCostReporter` logs a `warn` once per operation whose requested cost is over
+  `QUERY_COST_WARNING_THRESHOLD` (750), and an `info` sample per shop and operation at most once a minute
+  (`Shopify query cost operation=… requested=… actual=… available=…`).
 - A connection that can be longer than one page asks for `pageInfo`; the method that owns the payload answers
   `ShopifyError.Truncated` for one it does not page, or the cursor for one a workflow pages (`loadShopifyProduct`,
   `readShopifyCatalog`).

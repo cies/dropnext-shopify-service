@@ -115,6 +115,9 @@ class FakeShopifyGraphqlService(
   val createFulfillmentEventCalls: MutableList<RecordedFulfillmentEventCall> = mutableListOf()
 
   var webhookSubscriptionsResult: ShopifyResult<List<WebhookSubscriptionStatus>> = Success(emptyList())
+
+  /** How long the subscriptions query takes: a Shopify that hangs while an install waits for it. */
+  var webhookSubscriptionsDelay: Duration = Duration.ZERO
   val webhookSubscriptionsCalls: MutableList<Unit> = mutableListOf()
 
   var registerWebhookResult: ShopifyResult<String> = Success("gid://shopify/WebhookSubscription/1")
@@ -215,6 +218,7 @@ class FakeShopifyGraphqlService(
 
   override suspend fun webhookSubscriptions(): ShopifyResult<List<WebhookSubscriptionStatus>> {
     webhookSubscriptionsCalls.add(Unit)
+    delay(webhookSubscriptionsDelay)
     return webhookSubscriptionsResult
   }
 
@@ -261,6 +265,7 @@ class FakeShopifyGraphqlService(
     cancelFulfillmentCalls.clear()
     shipmentSyncTimeSource = null
     shipmentSyncCallTakes = Duration.ZERO
+    webhookSubscriptionsDelay = Duration.ZERO
     createFulfillmentCalls.clear()
     createFulfillmentResultQueue.clear()
     createFulfillmentEventCalls.clear()

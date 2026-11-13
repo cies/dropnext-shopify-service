@@ -51,7 +51,7 @@ private val log = KotlinLogging.logger {}
 val WEBHOOK_MIRROR_BUDGET: Duration = 4.seconds
 
 /**
- * How long a monolith write already sent may run past [WEBHOOK_MIRROR_BUDGET]. Cancelling it would throw away what the
+ * How long a monolith write already sent may run past [WEBHOOK_MIRROR_BUDGET]. Canceling it would throw away what the
  * monolith may just have committed and ask for a redelivery; one that lands in the grace is answered `200`, most likely
  * still inside Shopify's five seconds (and if not, the redelivery finds the work done). Reads get no grace: nothing has
  * changed yet, and past the budget there is no time left for the write that would follow them.

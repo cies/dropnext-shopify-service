@@ -271,7 +271,7 @@ number on that canceled fulfillment.
   "shopify_order_id": 1001,
   "shipments": [{
     "tracking_number": "1Z999AA10123456784",
-    "carrier": "UPS",
+    "tracking_company": "UPS",
     "tracking_url": "https://www.ups.com/track?tracknum=1Z999AA10123456784",
     "line_items": [{ "product_variant_id": 101, "quantity": 1 }]
   }],

@@ -206,7 +206,7 @@ class BuildShipmentSyncReportTest {
   private fun create(shipment: Shipment, notify: Boolean = false) = ShopifyMutation.FulfillmentCreate(
     lineItems = emptyList(),
     trackingNumber = shipment.trackingNumber,
-    carrier = shipment.carrier,
+    trackingCompany = shipment.trackingCompany,
     trackingUrl = shipment.trackingUrl,
     notifyCustomer = notify,
   )

@@ -2,13 +2,14 @@ package dropnext.dss.workflow
 
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
-import dropnext.dss.domain.ShopifyRateBudget
 import dropnext.dss.lib.shopify.graphql.PRODUCT_VARIANTS_PAGE_SIZE
 import dropnext.dss.lib.shopify.graphql.ShopProduct
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyResult
 import dropnext.dss.testutil.fake.FakeShopifyGraphqlService
 import dropnext.dss.testutil.fixture.sampleProductPage
+import dropnext.dss.testutil.fixture.standardBucket
+import dropnext.dss.testutil.fixture.throttledError
 import dropnext.dss.testutil.helper.failureReason
 import dropnext.dss.testutil.helper.successValue
 import kotlinx.coroutines.runBlocking
@@ -35,7 +36,7 @@ class LoadShopifyProductTest {
 
   @Test
   fun `later pages are appended in order, each asked for with the cursor the page before answered`() = runBlocking {
-    val lastBudget = ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = 600.0, restoreRate = 50.0)
+    val lastBudget = standardBucket(600.0)
     val shopify = FakeShopifyGraphqlService().apply {
       productByIdResultQueue += Success(sampleProductPage(listOf(11, 12), nextCursor = "c1"))
       productByIdResultQueue += Success(sampleProductPage(listOf(21), nextCursor = "c2"))
@@ -56,7 +57,7 @@ class LoadShopifyProductTest {
 
   @Test
   fun `a failure on a later page is the answer`() = runBlocking {
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"))
+    val throttled = throttledError()
     val shopify = FakeShopifyGraphqlService().apply {
       productByIdResultQueue += Success(sampleProductPage(listOf(11), nextCursor = "c1"))
       productByIdResultQueue += Failure(throttled)

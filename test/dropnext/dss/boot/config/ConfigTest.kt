@@ -295,8 +295,15 @@ class ConfigTest {
   }
 
   @Test
-  fun `PORT set but unparseable returns 8080`() {
-    assert(Config.from(requiredEnv() + ("PORT" to "not-a-number")).serverPort == 8080)
+  fun `PORT set but unparseable fails the boot`() {
+    val failure = runCatching { Config.from(requiredEnv() + ("PORT" to "not-a-number")) }.exceptionOrNull()
+    assert("PORT must be a number" in failure?.message.orEmpty())
+  }
+
+  @Test
+  fun `PORT out of range fails the boot`() {
+    val failure = runCatching { Config.from(requiredEnv() + ("PORT" to "70000")) }.exceptionOrNull()
+    assert("PORT must be a number" in failure?.message.orEmpty())
   }
 
   // ---------- monolith prefix ----------

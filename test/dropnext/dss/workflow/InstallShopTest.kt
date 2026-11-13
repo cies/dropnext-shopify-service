@@ -19,6 +19,9 @@ import dropnext.dss.testutil.fixture.ACME_SHOP
 import dropnext.dss.testutil.fixture.CANONICAL_ACME_SHOP
 import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
 import dropnext.dss.testutil.helper.capturingLogs
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeSource
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
@@ -181,7 +184,7 @@ class InstallShopTest {
     }
     val report = installShop(shopify, FakeMonolithService(), InMemoryShopTokenStore(), installedToken, everyScope, CALLBACK_URL)
 
-    // Null and 0 mean different things on the page: "could not ask" versus "the catalogue is empty".
+    // Null and 0 mean different things on the page: "could not ask" versus "the catalog is empty".
     assert(report.productCount == null)
   }
 
@@ -273,5 +276,45 @@ class InstallShopTest {
     }
 
     assert(lines.none { "OAuth grant lacks required scopes" in it })
+  }
+
+  /** The merchant's browser waits for the page; a hanging monolith must not keep it waiting past the budget. */
+  @Test
+  fun `a monolith that hangs is cut short at the budget and the install still renders a report`() = runBlocking {
+    val monolith = FakeMonolithService().apply { putStoreApiKeyDelay = 1.minutes }
+    val tokens = InMemoryShopTokenStore()
+    val started = TimeSource.Monotonic.markNow()
+    val report = installShop(
+      FakeShopifyGraphqlService(ACME_SHOP), monolith, tokens, installedToken, everyScope, CALLBACK_URL,
+      budget = 200.milliseconds,
+    )
+
+    assert(started.elapsedNow() < 5_000.milliseconds)
+    assert(report.monolithPersist == MonolithPersistOutcome.Failed(httpStatus = null, detail = null, storeNotFound = false))
+    assert(tokens.cached(ACME_SHOP) == installedToken)
+  }
+
+  /** A registration cut short may have subscribed some topics: it is reported failed rather than guessed at. */
+  @Test
+  fun `a webhook registration that hangs is reported as failed for every topic`() = runBlocking {
+    val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply { webhookSubscriptionsDelay = 1.minutes }
+    val report = installShop(
+      shopify, FakeMonolithService(), InMemoryShopTokenStore(), installedToken, everyScope, CALLBACK_URL,
+      budget = 200.milliseconds,
+    )
+
+    assert(report.webhooks.topics.isNotEmpty())
+    assert(report.webhooks.failures.size == report.webhooks.topics.size)
+    assert(report.productCount == null)
+  }
+
+  /** The token reaches the monolith before anything else may use up the budget. */
+  @Test
+  fun `the token is persisted before the webhooks are registered`() = runBlocking {
+    val monolith = FakeMonolithService()
+    val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply { webhookSubscriptionsDelay = 1.minutes }
+    installShop(shopify, monolith, InMemoryShopTokenStore(), installedToken, everyScope, CALLBACK_URL, budget = 200.milliseconds)
+
+    assert(monolith.putStoreApiKeyCalls.size == 1)
   }
 }

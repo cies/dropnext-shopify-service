@@ -17,11 +17,9 @@ import dropnext.dss.lib.monolith.MonolithResult
 import dropnext.dss.lib.monolith.MonolithService
 import dropnext.dss.lib.monolith.MonolithStore
 import dropnext.dss.lib.monolith.UpsertedProductVariants
-import dropnext.dss.lib.monolith.drift.readCheckedInContractCopy
 import dropnext.dss.lib.monolith.monolithError
 import kotlin.time.Duration
 import kotlinx.coroutines.delay
-import kotlinx.serialization.json.JsonObject
 
 
 /** What one [FakeMonolithService.deleteProductVariants] call was asked. */
@@ -35,9 +33,6 @@ class FakeMonolithService : MonolithService, RecordingFake {
   val upsertProductVariantsCalls: MutableList<UpsertProductVariantsRequest> = mutableListOf()
   val deleteProductVariantsCalls: MutableList<DeleteProductVariantsCall> = mutableListOf()
   val postShopifyAccessProblemCalls: MutableList<ShopifyAccessProblemRequest> = mutableListOf()
-
-  /** The call takes no argument, so each entry only says it happened. */
-  val getOpenApiDocumentCalls: MutableList<Unit> = mutableListOf()
 
   /** `200` created, `409` already existed, anything else is answered as a rejection with [createOrderErrorBody]. */
   var createOrderStatus: Int = 200
@@ -63,9 +58,6 @@ class FakeMonolithService : MonolithService, RecordingFake {
   /** When set, [getStore] is rejected with this status, as the monolith answers a key it does not accept. */
   var getStoreRejectionStatus: Int? = null
 
-  /** What [getOpenApiDocument] answers: by default the checked-in copy, so a monolith in step with the DSS. */
-  var openApiDocumentResult: MonolithResult<JsonObject> = Success(readCheckedInContractCopy())
-
   /** `200` answers the request's own count; anything else is a rejection with that status. */
   var upsertProductVariantsStatus: Int = 200
   var deleteProductVariantsStatus: Int = 200
@@ -85,6 +77,9 @@ class FakeMonolithService : MonolithService, RecordingFake {
    */
   var writeDelay: Duration = Duration.ZERO
 
+  /** A monolith that hangs while an install waits for it. */
+  var putStoreApiKeyDelay: Duration = Duration.ZERO
+
 
   override suspend fun postCreateOrder(request: CreateShopifyOrderRequest): MonolithResult<CreateOrderOutcome> {
     createOrderCalls.add(request)
@@ -103,6 +98,7 @@ class FakeMonolithService : MonolithService, RecordingFake {
 
   override suspend fun putStoreApiKey(request: UpdateStoreApiKeyRequest): MonolithResult<StoreId> {
     putStoreApiKeyCalls.add(request)
+    delay(putStoreApiKeyDelay)
     if (putStoreApiKeyTransportFailure) return Failure(MonolithError.Transport("forced transport failure"))
     val errorBody = putStoreApiKeyErrorBody
     return when {
@@ -156,11 +152,6 @@ class FakeMonolithService : MonolithService, RecordingFake {
     }
   }
 
-  override suspend fun getOpenApiDocument(): MonolithResult<JsonObject> {
-    getOpenApiDocumentCalls.add(Unit)
-    return openApiDocumentResult
-  }
-
 
   private fun rejected(status: Int, rawBody: String): MonolithError.Rejected {
     val (message, parsed) = monolithError(status, rawBody)
@@ -174,7 +165,6 @@ class FakeMonolithService : MonolithService, RecordingFake {
     upsertProductVariantsCalls.clear()
     deleteProductVariantsCalls.clear()
     postShopifyAccessProblemCalls.clear()
-    getOpenApiDocumentCalls.clear()
     createOrderStatus = 200
     createOrderErrorBody = null
     putStoreApiKeyStatus = 200
@@ -185,13 +175,13 @@ class FakeMonolithService : MonolithService, RecordingFake {
     getStoreTransportFailure = false
     getStoreToken = ShopifyAdminToken("shpat_fake")
     getStoreRejectionStatus = null
-    openApiDocumentResult = Success(readCheckedInContractCopy())
     upsertProductVariantsStatus = 200
     deleteProductVariantsStatus = 200
     deleteProductVariantsDeleted = 1
     postShopifyAccessProblemStatus = 200
     postShopifyAccessProblemTransportFailure = false
     writeDelay = Duration.ZERO
+    putStoreApiKeyDelay = Duration.ZERO
   }
 
 }

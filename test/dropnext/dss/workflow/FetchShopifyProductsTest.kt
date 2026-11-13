@@ -4,7 +4,6 @@ import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.boot.config.Config
 import dropnext.dss.domain.ShopifyProductId
-import dropnext.dss.domain.ShopifyRateBudget
 import dropnext.dss.lib.shopify.graphql.ShopProduct
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlService
@@ -13,6 +12,8 @@ import dropnext.dss.testutil.fake.FakeShopifyGraphqlService
 import dropnext.dss.testutil.fixture.sampleProduct
 import dropnext.dss.testutil.fixture.sampleProductPage
 import dropnext.dss.testutil.fixture.sampleProductVariant
+import dropnext.dss.testutil.fixture.standardBucket
+import dropnext.dss.testutil.fixture.throttledError
 import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
 import dropnext.dss.testutil.helper.capturingLogs
 import dropnext.dss.testutil.helper.failureReason
@@ -31,7 +32,7 @@ class FetchShopifyProductsTest {
 
   private val statusWarning = UnknownProductStatusWarning(Config.SHOPIFY_API_VERSION)
 
-  private val budget = ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = 940.0, restoreRate = 50.0)
+  private val budget = standardBucket(940.0)
 
   /** Records what the fetch would have waited, so no test waits. */
   private val pauses = mutableListOf<Duration>()
@@ -60,12 +61,7 @@ class FetchShopifyProductsTest {
 
   private fun ids(vararg productIds: Long) = productIds.map(::ShopifyProductId)
 
-  private val throttledOnAHalfFullBucket = ShopifyError.GraphqlError(
-    "Throttled",
-    codes = listOf("THROTTLED"),
-    rateBudget = ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = 600.0, restoreRate = 50.0),
-    requestedCost = 800,
-  )
+  private val throttledOnAHalfFullBucket = throttledError(standardBucket(600.0), requestedCost = 800)
 
   private fun product(id: Long, vararg variantIds: Long): ShopProduct =
     ShopProduct(
@@ -173,7 +169,7 @@ class FetchShopifyProductsTest {
   /** The shop's live webhooks draw on the same bucket: the fetch waits for the floor rather than drain it. */
   @Test
   fun `a bucket left under half by one product is refilled before the next is loaded`() = runBlocking {
-    val drained = ShopifyRateBudget(maximumAvailable = 1000.0, currentlyAvailable = 300.0, restoreRate = 50.0)
+    val drained = standardBucket(300.0)
     val shopify = perProduct(
       FakeShopifyGraphqlService(),
       501L to Success(product(501, 11).copy(rateBudget = drained)),

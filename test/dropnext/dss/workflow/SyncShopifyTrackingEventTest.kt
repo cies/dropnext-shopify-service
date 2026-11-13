@@ -2,7 +2,6 @@ package dropnext.dss.workflow
 
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
-import dropnext.dss.contract.TrackingUpdateRequest
 import dropnext.dss.domain.ShopifyFulfillmentEventId
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyFulfillmentEvent
@@ -10,6 +9,8 @@ import dropnext.dss.testutil.fake.FakeShopifyGraphqlService
 import dropnext.dss.testutil.fixture.fulfillment
 import dropnext.dss.testutil.fixture.orderWithFulfillment
 import dropnext.dss.testutil.fixture.orderWithFulfillments
+import dropnext.dss.testutil.fixture.throttledError
+import dropnext.dss.testutil.fixture.trackingUpdateRequest
 import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
 import dropnext.dss.testutil.helper.capturingLogs
 import dropnext.dss.testutil.helper.failureReason
@@ -35,7 +36,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent rejects an unsupported status without asking Shopify anything`() = runBlocking {
     val shopify = FakeShopifyGraphqlService()
 
-    val error = syncShopifyTrackingEvent(shopify, trackingRequest(status = "yeeted")).failureReason()
+    val error = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(status = "yeeted")).failureReason()
 
     assert(error is ShopifyError.UserError)
     assert("unsupported tracking status" in (error as ShopifyError.UserError).messages.single())
@@ -47,7 +48,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent rejects a time that does not read without asking Shopify anything`() = runBlocking {
     val shopify = FakeShopifyGraphqlService()
 
-    val error = syncShopifyTrackingEvent(shopify, trackingRequest(happenedAt = "yesterday")).failureReason()
+    val error = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "yesterday")).failureReason()
 
     assert(error == ShopifyError.UserError(listOf("unreadable happened_at: yesterday")))
     assert(shopify.orderForDssCalls.isEmpty())
@@ -58,7 +59,7 @@ class SyncShopifyTrackingEventTest {
     // The fake's default order result is exactly this: Shopify answering that it has no such order.
     val shopify = FakeShopifyGraphqlService()
 
-    assert(syncShopifyTrackingEvent(shopify, trackingRequest()).failureReason() is ShopifyError.NotFound)
+    assert(syncShopifyTrackingEvent(shopify, trackingUpdateRequest()).failureReason() is ShopifyError.NotFound)
   }
 
   @Test
@@ -67,7 +68,7 @@ class SyncShopifyTrackingEventTest {
       orderForDssResult = Success(orderWithTracking("OTHER-TRACK"))
     }
 
-    val error = syncShopifyTrackingEvent(shopify, trackingRequest(trackingNumber = "1Z999")).failureReason()
+    val error = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(trackingNumber = "1Z999")).failureReason()
 
     assert(error is ShopifyError.NotFound)
     assert("no fulfillment with tracking number 1Z999" in error.message)
@@ -81,7 +82,7 @@ class SyncShopifyTrackingEventTest {
       createFulfillmentEventResult = Success(ShopifyFulfillmentEventId(7777L))
     }
 
-    val result = syncShopifyTrackingEvent(shopify, trackingRequest(trackingNumber = "1Z999", message = "Left the sorting center"))
+    val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(trackingNumber = "1Z999", message = "Left the sorting center"))
 
     assert(result == Success(ShopifyFulfillmentEventId(7777L)))
     val event = shopify.createFulfillmentEventCalls.single()
@@ -99,7 +100,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent sends Shopify the time cut to the second`() = runBlocking {
     val shopify = trackedShopify()
 
-    syncShopifyTrackingEvent(shopify, trackingRequest(happenedAt = "2026-04-02T10:30:00.734+02:00"))
+    syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T10:30:00.734+02:00"))
 
     assert(shopify.createFulfillmentEventCalls.single().happenedAt == "2026-04-02T08:30:00Z")
   }
@@ -111,7 +112,7 @@ class SyncShopifyTrackingEventTest {
       createFulfillmentEventResult = Failure(ShopifyError.UserError(listOf("happenedAt invalid")))
     }
 
-    val error = syncShopifyTrackingEvent(shopify, trackingRequest(trackingNumber = "1Z999")).failureReason()
+    val error = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(trackingNumber = "1Z999")).failureReason()
 
     assert(error == ShopifyError.UserError(listOf("happenedAt invalid")))
   }
@@ -125,7 +126,7 @@ class SyncShopifyTrackingEventTest {
       )
     }
 
-    val error = syncShopifyTrackingEvent(shopify, trackingRequest(trackingNumber = "1Z999")).failureReason()
+    val error = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(trackingNumber = "1Z999")).failureReason()
 
     assert(error is ShopifyError.NotFound)
   }
@@ -138,7 +139,7 @@ class SyncShopifyTrackingEventTest {
       createFulfillmentEventResult = Success(ShopifyFulfillmentEventId(7777L))
     }
 
-    val result = syncShopifyTrackingEvent(shopify, trackingRequest(trackingNumber = " 1Z999"))
+    val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(trackingNumber = " 1Z999"))
 
     assert(result == Success(ShopifyFulfillmentEventId(7777L)))
   }
@@ -150,7 +151,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent answers the event already on the fulfillment instead of creating it again`() = runBlocking {
     val shopify = trackedShopify(existingEvent(7001L, FulfillmentEventStatus.IN_TRANSIT, "2026-04-02T08:30:00Z"))
 
-    val result = syncShopifyTrackingEvent(shopify, trackingRequest(happenedAt = "2026-04-02T08:30:00Z"))
+    val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00Z"))
 
     assert(result == Success(ShopifyFulfillmentEventId(7001L)))
     assert(shopify.createFulfillmentEventCalls.isEmpty())
@@ -160,7 +161,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent reads the events of the fulfillment carrying the tracking number`() = runBlocking {
     val shopify = trackedShopify()
 
-    syncShopifyTrackingEvent(shopify, trackingRequest())
+    syncShopifyTrackingEvent(shopify, trackingUpdateRequest())
 
     assert(shopify.fulfillmentEventsCalls == listOf("gid://shopify/Fulfillment/5000"))
   }
@@ -169,7 +170,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent creates the event when the fulfillment has its status only at another time`() = runBlocking {
     val shopify = trackedShopify(existingEvent(7001L, FulfillmentEventStatus.IN_TRANSIT, "2026-04-02T08:29:59Z"))
 
-    val result = syncShopifyTrackingEvent(shopify, trackingRequest(happenedAt = "2026-04-02T08:30:00Z"))
+    val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00Z"))
 
     assert(result == Success(ShopifyFulfillmentEventId(7777L)))
     assert(shopify.createFulfillmentEventCalls.size == 1)
@@ -179,7 +180,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent creates the event when the fulfillment has another status at that time`() = runBlocking {
     val shopify = trackedShopify(existingEvent(7001L, FulfillmentEventStatus.OUT_FOR_DELIVERY, "2026-04-02T08:30:00Z"))
 
-    val result = syncShopifyTrackingEvent(shopify, trackingRequest(status = "in_transit", happenedAt = "2026-04-02T08:30:00Z"))
+    val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(status = "in_transit", happenedAt = "2026-04-02T08:30:00Z"))
 
     assert(result == Success(ShopifyFulfillmentEventId(7777L)))
     assert(shopify.createFulfillmentEventCalls.size == 1)
@@ -190,7 +191,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent recognizes the same moment written with another offset`() = runBlocking {
     val shopify = trackedShopify(existingEvent(7001L, FulfillmentEventStatus.IN_TRANSIT, "2026-04-02T08:30:00Z"))
 
-    val result = syncShopifyTrackingEvent(shopify, trackingRequest(happenedAt = "2026-04-02T10:30:00+02:00"))
+    val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T10:30:00+02:00"))
 
     assert(result == Success(ShopifyFulfillmentEventId(7001L)))
     assert(shopify.createFulfillmentEventCalls.isEmpty())
@@ -200,7 +201,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent recognizes the same moment written with fractional seconds`() = runBlocking {
     val shopify = trackedShopify(existingEvent(7001L, FulfillmentEventStatus.IN_TRANSIT, "2026-04-02T08:30:00Z"))
 
-    val result = syncShopifyTrackingEvent(shopify, trackingRequest(happenedAt = "2026-04-02T08:30:00.734Z"))
+    val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00.734Z"))
 
     assert(result == Success(ShopifyFulfillmentEventId(7001L)))
     assert(shopify.createFulfillmentEventCalls.isEmpty())
@@ -211,7 +212,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent recognizes the same moment when the event has fractional seconds`() = runBlocking {
     val shopify = trackedShopify(existingEvent(7001L, FulfillmentEventStatus.IN_TRANSIT, "2026-04-02T08:30:00.734Z"))
 
-    val result = syncShopifyTrackingEvent(shopify, trackingRequest(happenedAt = "2026-04-02T08:30:00Z"))
+    val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00Z"))
 
     assert(result == Success(ShopifyFulfillmentEventId(7001L)))
     assert(shopify.createFulfillmentEventCalls.isEmpty())
@@ -225,7 +226,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent creates the event for a time just before the second the event has`() = runBlocking {
     val shopify = trackedShopify(existingEvent(7001L, FulfillmentEventStatus.IN_TRANSIT, "2026-04-02T08:30:01Z"))
 
-    val result = syncShopifyTrackingEvent(shopify, trackingRequest(happenedAt = "2026-04-02T08:30:00.999Z"))
+    val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00.999Z"))
 
     assert(result == Success(ShopifyFulfillmentEventId(7777L)))
     assert(shopify.createFulfillmentEventCalls.single().happenedAt == "2026-04-02T08:30:00Z")
@@ -239,7 +240,7 @@ class SyncShopifyTrackingEventTest {
       existingEvent(7001L, FulfillmentEventStatus.CONFIRMED, "2026-04-01T12:00:00Z"),
     )
 
-    val result = syncShopifyTrackingEvent(shopify, trackingRequest(happenedAt = "2026-04-02T08:30:00Z"))
+    val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00Z"))
 
     assert(result == Success(ShopifyFulfillmentEventId(7002L)))
   }
@@ -250,7 +251,7 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent logs an event it found already on the fulfillment`() {
     val shopify = trackedShopify(existingEvent(7001L, FulfillmentEventStatus.IN_TRANSIT, "2026-04-02T08:30:00Z"))
 
-    val lines = capturingLogs { runBlocking { syncShopifyTrackingEvent(shopify, trackingRequest()) } }
+    val lines = capturingLogs { runBlocking { syncShopifyTrackingEvent(shopify, trackingUpdateRequest()) } }
 
     val line = lines.single { "Tracking event already on fulfillment" in it }
     assert(line.startsWith("INFO Tracking event already on fulfillment fulfillmentId=5000 eventId=7001 status=IN_TRANSIT"))
@@ -262,7 +263,7 @@ class SyncShopifyTrackingEventTest {
     val unreachable = ShopifyError.Network("connection reset")
     val shopify = trackedShopify().apply { fulfillmentEventsResult = Failure(unreachable) }
 
-    val error = syncShopifyTrackingEvent(shopify, trackingRequest()).failureReason()
+    val error = syncShopifyTrackingEvent(shopify, trackingUpdateRequest()).failureReason()
 
     assert(error == unreachable)
     assert(shopify.createFulfillmentEventCalls.isEmpty())
@@ -270,10 +271,10 @@ class SyncShopifyTrackingEventTest {
 
   @Test
   fun `syncShopifyTrackingEvent fails without creating anything when reading the events is throttled`() = runBlocking {
-    val throttled = ShopifyError.GraphqlError("Throttled", codes = listOf("THROTTLED"))
+    val throttled = throttledError()
     val shopify = trackedShopify().apply { fulfillmentEventsResult = Failure(throttled) }
 
-    val error = syncShopifyTrackingEvent(shopify, trackingRequest()).failureReason()
+    val error = syncShopifyTrackingEvent(shopify, trackingUpdateRequest()).failureReason()
 
     assert(error == throttled)
     assert(shopify.createFulfillmentEventCalls.isEmpty())
@@ -294,19 +295,4 @@ class SyncShopifyTrackingEventTest {
 
   private fun orderWithTracking(trackingNumber: String) =
     orderWithFulfillment(id = 5000L, trackingNumbers = listOf(trackingNumber))
-
-  private fun trackingRequest(
-    trackingNumber: String = "1Z999",
-    status: String = "in_transit",
-    happenedAt: String = "2026-04-02T08:30:00Z",
-    message: String? = null,
-  ): TrackingUpdateRequest =
-    TrackingUpdateRequest(
-      shopifySubdomain = "acme",
-      shopifyOrderId = 1001L,
-      trackingNumber = trackingNumber,
-      status = status,
-      happenedAt = happenedAt,
-      message = message,
-    )
 }

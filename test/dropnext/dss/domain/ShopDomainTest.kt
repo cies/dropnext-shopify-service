@@ -6,12 +6,12 @@ import org.junit.jupiter.api.Test
 class ShopDomainTest {
 
   @Test
-  fun `normalises full myshopify host`() {
+  fun `normalizes full myshopify host`() {
     assert(ShopDomain.parse("acme.myshopify.com")?.normalizedShopifyHost == "acme.myshopify.com")
   }
 
   @Test
-  fun `normalises uppercase host`() {
+  fun `normalizes uppercase host`() {
     assert(ShopDomain.parse("ACME.MYSHOPIFY.COM")?.normalizedShopifyHost == "acme.myshopify.com")
   }
 
@@ -41,7 +41,7 @@ class ShopDomainTest {
   }
 
   @Test
-  fun `trims whitespace before normalising`() {
+  fun `trims whitespace before normalizing`() {
     assert(ShopDomain.parse("  acme.myshopify.com  ")?.normalizedShopifyHost == "acme.myshopify.com")
     assert(ShopDomain.parse("  my-store  ")?.normalizedShopifyHost == "my-store.myshopify.com")
   }

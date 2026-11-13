@@ -4,12 +4,17 @@ import dropnext.dss.contract.ApiError
 import dropnext.dss.lib.json.AppJson
 import dropnext.dss.lib.slf4j.METHOD_MDC_KEY
 import dropnext.dss.lib.slf4j.ROUTE_MDC_KEY
+import dropnext.dss.path.Paths
+import dropnext.dss.testutil.fixture.testDependencies
 import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
 import dropnext.dss.testutil.helper.capturingLogs
 import dropnext.dss.testutil.helper.mdcOf
+import dropnext.dss.testutil.helper.withDssApp
 import io.ktor.client.call.body
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation as ClientContentNegotiation
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -92,6 +97,28 @@ class InstallStatusPagesTest {
     assert(status == HttpStatusCode.PayloadTooLarge)
     assert(error.error == "request body too large")
   }
+
+  /**
+   * Through the production module. Ktor's engine answers this itself, in plain text, before the exception reaches
+   * `StatusPages`: the catch-all must not be what turns it into a 500.
+   */
+  @Test
+  fun `a JSON route sent a non-JSON content type is a 415, not a 500`() =
+    withDssApp(testDependencies(), authenticateAsMonolith = true) { client ->
+      val response = client.post(Paths.trackingUpdate) {
+        contentType(ContentType.Text.Plain)
+        setBody("{}")
+      }
+      assert(response.status == HttpStatusCode.UnsupportedMediaType)
+      assert(response.contentType()?.withoutParameters() == ContentType.Text.Plain)
+    }
+
+  @Test
+  fun `a JSON route sent no content type is a 415`() =
+    withDssApp(testDependencies(), authenticateAsMonolith = true) { client ->
+      val response = client.post(Paths.trackingUpdate) { setBody(ByteArray(2)) }
+      assert(response.status == HttpStatusCode.UnsupportedMediaType)
+    }
 
   @Test
   fun `anything else is the generic 500`() = throwingApp(IllegalStateException("the database is on fire")) {

@@ -20,7 +20,7 @@ sealed interface ParsedFulfillmentStatus {
 
   companion object {
     fun parseFulfillmentEventStatus(raw: String): ParsedFulfillmentStatus {
-      // Normalise to Shopify's `UPPER_SNAKE_CASE` enum form before the lookup, so a spelling variant still matches.
+      // Normalize to Shopify's `UPPER_SNAKE_CASE` enum form before the lookup, so a spelling variant still matches.
       val normalized = raw.trim().uppercase().replace('-', '_').replace(' ', '_')
       // The generated `__UNKNOWN_VALUE` is what Shopify's answer decodes to for a status this build does not know.
       // Accepting it from the monolith would match any such event.

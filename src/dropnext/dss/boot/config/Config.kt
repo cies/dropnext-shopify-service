@@ -137,19 +137,16 @@ data class Config(
     const val SHOPIFY_API_VERSION = "2026-04"
 
     /**
-     * PaaS UIs sometimes define `PORT=` (empty string), wiping Docker `ENV PORT=9999`;
-     * that makes Ktor bind 8080 while Traefik/nginx still proxies 9999 -> 502 Bad Gateway.
-     * Empty -> use prod image default 9999;
-     * unset PORT -> 8080 for local `./gradlew run` without env.
+     * An empty `PORT=` (a console that defines the variable without a value) would wipe the image's `ENV PORT=9999`,
+     * so it means the image's port. Unset is a local `./gradlew run`.
+     * Anything else that is not a port fails the boot: binding a guessed port only moves the failure to the load
+     * balancer's health check.
      */
     private fun resolveServerPort(raw: String?): Int {
-      val parsed = normalizeQuoted(raw)?.toIntOrNull()?.takeIf { it in 1..65535 }
-      return when {
-        parsed != null -> parsed
-        raw == null -> 8080
-        raw.isBlank() -> 9999
-        else -> 8080
-      }
+      if (raw == null) return 8080
+      if (raw.isBlank()) return 9999
+      return normalizeQuoted(raw)?.toIntOrNull()?.takeIf { it in 1..65535 }
+        ?: error("PORT must be a number between 1 and 65535, was '$raw'.")
     }
   }
 }

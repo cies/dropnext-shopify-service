@@ -92,6 +92,17 @@ suspend fun registerShopifyWebhooks(
 }
 
 /**
+ * What an install reports when its budget ran out during the registration: every topic as failed, because the run
+ * was cancelled part-way and what it got done is unknown. A reinstall scans again and finds what did land.
+ */
+fun unfinishedWebhookRegistrationReport(): WebhookRegistrationReport =
+  WebhookRegistrationReport(
+    registrableTopics.map {
+      WebhookTopicRegistration(it.subscriptionTopic!!.name, WebhookTopicStatus.Failed("not finished in time"))
+    },
+  )
+
+/**
  * What [registerShopifyWebhooks] does, for a shop installed before a change to the handled topics or their payload fields,
  * except that a failed scan fails it: the caller can ask again, and a run without the scan would report every topic that
  * exists as refused and delete nothing.

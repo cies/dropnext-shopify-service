@@ -98,7 +98,7 @@ answers that loses events:
 The rule instead, which is also Shopify's recipe:
 
 - **Record a delivery only when its outcome is `Mirrored`.** A skipped or failed delivery is not recorded, so a
-  retry or a resend runs it again, which is today's behaviour and safe by the monolith's idempotency. That
+  retry or a resend runs it again, which is today's behavior and safe by the monolith's idempotency. That
   includes the skips: a delivery skipped for `NO_ADMIN_TOKEN` must run again when an operator resends it after the
   app was reinstalled.
 - **Mark a delivery in flight while it runs.** A duplicate can arrive while the first attempt is still working. The

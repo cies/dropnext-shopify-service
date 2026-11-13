@@ -13,17 +13,15 @@ import dropnext.dss.testutil.fixture.TEST_APP_SECRET
 import dropnext.dss.testutil.fixture.minimalOrder
 import dropnext.dss.testutil.fixture.testConfig
 import dropnext.dss.testutil.helper.base64HmacSha256
+import dropnext.dss.testutil.helper.putJson
 import dropnext.dss.testutil.helper.withDssApp
 import dropnext.dss.testutil.helper.withFakeMonolithServer
 import dropnext.dss.testutil.helper.withFakeShopifyServer
 import dropnext.graphql.generated.GetOrderForDss
 import io.ktor.client.request.header
 import io.ktor.client.request.post
-import io.ktor.client.request.put
 import io.ktor.client.request.setBody
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.contentType
 import org.junit.jupiter.api.Test
 
 
@@ -63,10 +61,7 @@ class DependenciesTest {
           assert(webhook.status == HttpStatusCode.BadGateway)
           assert(monolithServer.requests.count { it.path == "/orders" } == 1 + WEBHOOK_MONOLITH_MAX_RETRIES)
 
-          val put = client.put(Paths.storesApiKey) {
-            contentType(ContentType.Application.Json)
-            setBody("""{"shopify_subdomain":"acme","shopify_shop_id":1,"api_key":"shpat_x"}""")
-          }
+          val put = client.putJson(Paths.storesApiKey, """{"shopify_subdomain":"acme","shopify_shop_id":1,"api_key":"shpat_x"}""")
           assert(put.status == HttpStatusCode.BadGateway)
           assert(monolithServer.requests.count { it.path == "/stores/api-key" } == 1 + MONOLITH_MAX_RETRIES)
         }

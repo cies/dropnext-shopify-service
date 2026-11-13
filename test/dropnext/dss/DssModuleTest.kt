@@ -19,17 +19,16 @@ import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
 import dropnext.dss.testutil.helper.awaitUntil
 import dropnext.dss.testutil.helper.base64HmacSha256
 import dropnext.dss.testutil.helper.capturingLogs
+import dropnext.dss.testutil.helper.postJson
+import dropnext.dss.testutil.helper.putJson
 import dropnext.dss.testutil.helper.testHttpClient
 import dropnext.dss.testutil.helper.withDssApp
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
-import io.ktor.client.request.put
 import io.ktor.client.request.setBody
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.contentType
 import java.nio.charset.StandardCharsets
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -78,10 +77,7 @@ class DssModuleTest {
   fun `an unauthenticated monolith route is refused before the handler runs`() {
     val shopify = FakeShopifyGraphqlService()
     withDssApp(testDependencies(shopify = shopify)) { client ->
-      val r = client.post(Paths.syncShipmentsWithFulfillments) {
-        contentType(ContentType.Application.Json)
-        setBody("""{"shopify_subdomain":"acme","shopify_order_id":1,"shipments":[]}""")
-      }
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, """{"shopify_subdomain":"acme","shopify_order_id":1,"shipments":[]}""")
       assert(r.status == HttpStatusCode.Unauthorized)
       assert(r.headers["WWW-Authenticate"] == "Bearer realm=dss-internal")
       assert(shopify.orderForDssCalls.isEmpty())
@@ -105,10 +101,8 @@ class DssModuleTest {
           header("X-Shopify-Hmac-Sha256", base64HmacSha256(TEST_APP_SECRET, body.toByteArray(StandardCharsets.UTF_8)))
           setBody(body)
         }
-        client.put(Paths.storesApiKey) {
+        client.putJson(Paths.storesApiKey, """{"shopify_subdomain":"acme","api_key":"${ADMIN_TOKEN.value}","shopify_shop_id":99}""") {
           header("Authorization", "Bearer $TEST_MONOLITH_TO_DSS_API_KEY")
-          contentType(ContentType.Application.Json)
-          setBody("""{"shopify_subdomain":"acme","api_key":"${ADMIN_TOKEN.value}","shopify_shop_id":99}""")
         }
         client.get("${Paths.storesShopifyStatus}?shopify_subdomain=acme")
       }
@@ -139,10 +133,8 @@ class DssModuleTest {
         httpClient = testHttpClient(),
       )
       withDssApp(deps, authenticateAsMonolith = true) { client ->
-        val r = client.put(Paths.storesApiKey) {
+        val r = client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", shopifyShopId = 99L, apiKey = "shpat_x")) {
           header("X-Trace-Id", "trace-from-the-monolith")
-          contentType(ContentType.Application.Json)
-          setBody(UpdateStoreApiKeyRequest(shopifySubdomain = "acme", shopifyShopId = 99L, apiKey = "shpat_x"))
         }
         assert(r.status == HttpStatusCode.OK)
         assert(r.body<UpdateStoreApiKeyResponse>().storeId == 7L)
@@ -167,10 +159,7 @@ class DssModuleTest {
         httpClient = testHttpClient(),
       )
       val minted = withDssApp(deps, authenticateAsMonolith = true) { client ->
-        client.put(Paths.storesApiKey) {
-          contentType(ContentType.Application.Json)
-          setBody(UpdateStoreApiKeyRequest(shopifySubdomain = "acme", shopifyShopId = 99L, apiKey = "shpat_x"))
-        }.headers["X-Trace-Id"]
+        client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", shopifyShopId = 99L, apiKey = "shpat_x")).headers["X-Trace-Id"]
       }
       assert(minted != null)
       assert(monolithServer.requests.single().headers["X-Trace-Id"] == listOf(minted))

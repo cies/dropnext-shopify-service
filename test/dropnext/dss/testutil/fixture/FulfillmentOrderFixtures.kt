@@ -41,7 +41,7 @@ internal fun diagramCrossFoOrder(): Order {
 internal fun diagramCrossFoShipment(): Shipment =
   Shipment(
     trackingNumber = "TRK-A",
-    carrier = "UPS",
+    trackingCompany = "UPS",
     trackingUrl = null,
     lineItems = listOf(
       ShipmentLineItem(productVariantId = 1L, quantity = 1),

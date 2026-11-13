@@ -45,7 +45,7 @@ interface ShopifyGraphqlService {
   /** `ShopIdentity` — used post-OAuth to capture the canonical `*.myshopify.com` host and legacy shop id. */
   suspend fun shopIdentity(): ShopifyResult<ShopIdentityInfo>
 
-  /** `ProductsCount` — how many products the shop has; the install page shows it as proof that the token reads the catalogue. */
+  /** `ProductsCount` — how many products the shop has; the install page shows it as proof that the token reads the catalog. */
   suspend fun productCount(): ShopifyResult<ProductCount>
 
   /** `CurrentAppInstallationAccessScopes` — the scopes the shop granted this app, for a token whose exchange answer is long gone. */
@@ -153,7 +153,7 @@ sealed interface ShopifyError {
   val message: String
 
   /**
-   * Whether asking again can go differently. Decided here, where each failure is recognised, so every reader draws the
+   * Whether asking again can go differently. Decided here, where each failure is recognized, so every reader draws the
    * same line: a webhook answered `502` for a failure a redelivery cannot fix only burns Shopify's retries, and enough
    * failed deliveries cost the subscription.
    *

@@ -189,7 +189,7 @@ class HttpMonolithServiceTest {
   // ---------- putStoreApiKey ----------
 
   @Test
-  fun `putStoreApiKey on 200 deserialises the storeId`() = withMonolith { server, httpClient, baseUrl ->
+  fun `putStoreApiKey on 200 deserializes the storeId`() = withMonolith { server, httpClient, baseUrl ->
     server.enqueue(HttpStatusCode.OK, """{"store_id":42}""")
     val result =
       service(httpClient, baseUrl).putStoreApiKey(
@@ -268,7 +268,7 @@ class HttpMonolithServiceTest {
   // ---------- getStore ----------
 
   @Test
-  fun `getStore on 200 deserialises the StoreResponse`() = withMonolith { server, httpClient, baseUrl ->
+  fun `getStore on 200 deserializes the StoreResponse`() = withMonolith { server, httpClient, baseUrl ->
     server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_id":99,"api_key":"shpat_x"}""")
     val result = service(httpClient, baseUrl).getStore("acme")
     assert(result == Success(MonolithStore(StoreId(1L), ShopifyShopId(99L), ShopifyAdminToken("shpat_x"))))
@@ -341,40 +341,6 @@ class HttpMonolithServiceTest {
     assert(rejectedOrNull(result)?.status == 500)
   }
 
-  // ---------- getOpenApiDocument ----------
-
-  @Test
-  fun `getOpenApiDocument on 200 answers the parsed document`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"openapi":"3.1.0","paths":{"/api/shopify-service/v1/orders":{"post":{}}}}""")
-    val document = service(httpClient, baseUrl).getOpenApiDocument().successValue()
-    assert(document["openapi"]?.jsonPrimitive?.content == "3.1.0")
-    assert(document["paths"]?.jsonObject?.keys == setOf("/api/shopify-service/v1/orders"))
-    val recorded = server.requests.single()
-    assert(recorded.method == "GET")
-    assert(recorded.path == "/openapi.json")
-  }
-
-  /** Built like every other call, so a base url that already ends in the root asks for the document under it. */
-  @Test
-  fun `getOpenApiDocument is asked relative to the api prefix`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"openapi":"3.1.0"}""")
-    service(httpClient, baseUrl, apiPrefix = "api/shopify-service/v1").getOpenApiDocument()
-    assert(server.requests.single().path == "/api/shopify-service/v1/openapi.json")
-  }
-
-  @Test
-  fun `getOpenApiDocument on a 200 that is not a JSON object is Undecodable`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, "<html>maintenance</html>")
-    val error = service(httpClient, baseUrl).getOpenApiDocument().failureReason()
-    assert(error is MonolithError.Undecodable)
-  }
-
-  @Test
-  fun `getOpenApiDocument on 404 is Rejected`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.NotFound, """{"error":"Not found."}""")
-    assert(rejectedOrNull(service(httpClient, baseUrl).getOpenApiDocument())?.status == 404)
-  }
-
   // ---------- the bodies as the monolith's parser sees them ----------
 
   /**
@@ -390,7 +356,7 @@ class HttpMonolithServiceTest {
     val sent = MonolithJson.parseToJsonElement(server.requests.single().body).jsonObject
     assert(
       sent.keys == setOf(
-        "shopify_subdomain", "shopify_order_id", "name", "financial_status", "fulfillment_status",
+        "shopify_subdomain", "shopify_order_id", "name", "fulfillment_status",
         "created_at", "shipping_address", "line_items", "total_as_string", "currency", "email",
       ),
     )
@@ -478,7 +444,7 @@ class HttpMonolithServiceTest {
   }
 
   @Test
-  fun `apiPathPrefix with surrounding slashes is normalised`() = withMonolith { server, httpClient, baseUrl ->
+  fun `apiPathPrefix with surrounding slashes is normalized`() = withMonolith { server, httpClient, baseUrl ->
     server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_id":99,"api_key":null}""")
     service(httpClient, baseUrl, apiPrefix = "/api/v1/").getStore("acme")
     assert(server.requests.single().path == "/api/v1/stores")
@@ -498,11 +464,9 @@ class HttpMonolithServiceTest {
     monolith.upsertProductVariants(UpsertProductVariantsRequest("acme", listOf(sampleVariantItem())))
     server.enqueue(HttpStatusCode.OK, """{"deleted":1}""")
     monolith.deleteProductVariants("acme", ShopifyProductId(1L))
-    server.enqueue(HttpStatusCode.OK, """{"openapi":"3.1.0"}""")
-    monolith.getOpenApiDocument()
     server.enqueue(HttpStatusCode.OK, """{"store_id":42,"first_report":true}""")
     monolith.postShopifyAccessProblem(accessProblem)
-    assert(server.requests.size == 7)
+    assert(server.requests.size == 6)
     assert(server.requests.map { it.authorization() }.distinct() == listOf("Bearer $TEST_DSS_TO_MONOLITH_API_KEY"))
   }
 

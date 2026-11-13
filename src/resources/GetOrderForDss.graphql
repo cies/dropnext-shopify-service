@@ -17,7 +17,6 @@ query GetOrderForDss(
         currencyCode
       }
     }
-    displayFinancialStatus
     displayFulfillmentStatus
     shippingAddress {
       firstName

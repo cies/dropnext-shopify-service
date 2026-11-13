@@ -5,16 +5,13 @@ import dropnext.dss.path.Paths
 import dropnext.dss.testutil.fake.FakeMonolithService
 import dropnext.dss.testutil.fixture.TEST_MONOLITH_TO_DSS_API_KEY
 import dropnext.dss.testutil.fixture.testDependencies
+import dropnext.dss.testutil.helper.putJson
 import dropnext.dss.testutil.helper.withDssApp
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
-import io.ktor.client.request.put
-import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.contentType
 import org.junit.jupiter.api.Test
 
 
@@ -98,9 +95,7 @@ class InstallMonolithWebhookAuthTest {
   }
 
   private suspend fun HttpClient.putStoreApiKey(authorization: String?): HttpResponse =
-    put(Paths.storesApiKey) {
+    putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = 1L)) {
       authorization?.let { header("Authorization", it) }
-      contentType(ContentType.Application.Json)
-      setBody(UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = 1L))
     }
 }

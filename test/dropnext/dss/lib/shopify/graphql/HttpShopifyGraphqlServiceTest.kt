@@ -1468,7 +1468,7 @@ class HttpShopifyGraphqlServiceTest {
     assert(shopify.shopIdentity().successValue().domain == ACME_SHOP)
   }
 
-  /** Below Shopify's cap the count is the catalogue; above it the install page has to say "at least". */
+  /** Below Shopify's cap the count is the catalog; above it the install page has to say "at least". */
   @Test
   fun `productCount reports a count Shopify did not cap as exact`() = runBlocking {
     fake.stubData(
@@ -1679,7 +1679,7 @@ id: String = "gid://shopify/Shop/1", domain: String = "acme.myshopify.com") {
     {"data":{"order":{
       "id":"gid://shopify/Order/1001","name":"#1001","email":null,"createdAt":"2026-04-25T10:30:00+00:00",
       "totalPriceSet":{"shopMoney":{"amount":"39.98","currencyCode":"USD"}},
-      "displayFinancialStatus":"PAID","displayFulfillmentStatus":"$displayFulfillmentStatus",
+      "displayFulfillmentStatus":"$displayFulfillmentStatus",
       "shippingAddress":null,
       "lineItems":{"pageInfo":{"hasNextPage":false},"edges":[{"node":{
         "id":"gid://shopify/LineItem/201","quantity":2,"name":"T-Shirt - Blue","title":"T-Shirt",

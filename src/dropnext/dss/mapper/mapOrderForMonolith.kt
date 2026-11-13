@@ -6,7 +6,6 @@ import dropnext.dss.contract.ShippingAddress
 import dropnext.dss.domain.ShopifyOrderId
 import dropnext.dss.lib.shopify.legacyIdFromGid
 
-import dropnext.graphql.generated.enums.OrderDisplayFinancialStatus
 import dropnext.graphql.generated.enums.OrderDisplayFulfillmentStatus
 import dropnext.graphql.generated.getorderfordss.MailingAddress
 import dropnext.graphql.generated.getorderfordss.Order
@@ -14,7 +13,6 @@ import dropnext.graphql.generated.getorderfordss.Order
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.util.Locale
 
 
 /** Why a Shopify line item is left out of the monolith order; the order sync logs every one. */
@@ -102,7 +100,6 @@ fun mapOrderForMonolith(
     shopifyOrderId = orderId.value,
     name = order.name,
     email = order.email,
-    financialStatus = order.displayFinancialStatus?.toFinancialString() ?: "Unknown",
     fulfillmentStatus = order.displayFulfillmentStatus.toMonolithFulfillmentStatus(),
     createdAt = formatCreatedAtUtcZ(order.createdAt),
     shippingAddress = shipping,
@@ -136,9 +133,6 @@ internal fun resolveOrderTotalAsString(
   }.coerceAtLeast(0L)
   return minorUnitsToShopifyAmount(lineSumMinor, currencyCode)
 }
-
-private fun OrderDisplayFinancialStatus.toFinancialString(): String =
-  if (name == "__UNKNOWN_VALUE") "Unknown" else enumNameToPascalCase(name)
 
 /**
  * Monolith expects PascalCase fulfillment labels (`Fulfilled` / `Partial` / `Restocked`), or **`null`**
@@ -175,12 +169,6 @@ private fun MailingAddress.toDto(): ShippingAddress =
     zip = zip,
     phone = phone,
   )
-
-/** Converts Graphql enum names (`PARTIALLY_PAID`) to monolith PascalCase (`PartiallyPaid`). */
-private fun enumNameToPascalCase(enumName: String): String =
-  enumName.split('_').joinToString("") { part ->
-    part.lowercase(Locale.ROOT).replaceFirstChar { char -> char.titlecase(Locale.ROOT) }
-  }
 
 /** Normalizes Shopify Admin `DateTime` strings to UTC `…Z` (second precision), e.g. `2026-04-25T10:30:00Z`. */
 private fun formatCreatedAtUtcZ(createdAt: String): String =

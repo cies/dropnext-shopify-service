@@ -73,7 +73,7 @@ private fun fulfillmentCreate(
       }
     },
     trackingNumber = shipment.trackingNumber,
-    carrier = shipment.carrier,
+    trackingCompany = shipment.trackingCompany,
     trackingUrl = shipment.trackingUrl,
     notifyCustomer = notifyCustomer,
   )

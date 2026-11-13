@@ -36,7 +36,7 @@ Everything under `test/` is either a `*Test.kt` mirroring a source file or one o
 `TestSuiteArchitectureTest` fails a file that is neither.
 | Helper | Stands in for | Use it when |
 |---|---|---|
-| `FakeMonolithService` | `MonolithService` | a workflow or handler must call the monolith; assert on `createOrderCalls`, `putStoreApiKeyCalls`, `getStoreCalls`, …; force failures with `createOrderStatus`, `putStoreApiKeyStatus`, `putStoreApiKeyTransportFailure`, `getStoreReturnsNotFound`, `getStoreTransportFailure`, `getStoreRejectionStatus`, `postShopifyAccessProblemStatus`, `postShopifyAccessProblemTransportFailure`; `openApiDocumentResult` is the checked-in copy unless a test serves another. |
+| `FakeMonolithService` | `MonolithService` | a workflow or handler must call the monolith; assert on `createOrderCalls`, `putStoreApiKeyCalls`, `getStoreCalls`, …; force failures with `createOrderStatus`, `putStoreApiKeyStatus`, `putStoreApiKeyTransportFailure`, `getStoreReturnsNotFound`, `getStoreTransportFailure`, `getStoreRejectionStatus`, `postShopifyAccessProblemStatus`, `postShopifyAccessProblemTransportFailure`. |
 | `FakeShopifyGraphqlService` | `ShopifyGraphqlService` for one shop | stub per-operation results (`orderForDssResult = Success(order)`, `Failure(ShopifyError.Network(…))`, a `…ResultQueue` for multi-call flows) and read the recorded inputs. Add a field only when a test needs it — no speculative surface. |
 | `FakeShopifyGraphqlServiceFactory` | `ShopifyGraphqlServiceFactory` | hands the same service to every shop; `service = null` simulates "no Admin token resolvable", `tokenSourceUnavailable = true` a token lookup the monolith did not answer. |
 | `FakeMonolithHttpServer` | the monolith over HTTP | testing `HttpMonolithService` itself: `enqueue()` a canned response, assert on `requests` (method, path, query, headers, body). |
@@ -47,8 +47,12 @@ Everything under `test/` is either a `*Test.kt` mirroring a source file or one o
 | `ACME_SHOP`, `OTHER_SHOP`, `CANONICAL_ACME_SHOP`, `TEST_ADMIN_TOKEN`, `TEST_APP_SECRET`, `TEST_MONOLITH_TO_DSS_API_KEY` (`fixture/ShopFixtures.kt`) | the shop, token and secrets | everywhere. Keep a literal in the test only when the case is *about* that literal, such as a wrong secret of the right length. |
 | `FakeShopifyOAuthService` | `ShopifyOAuthService` | an OAuth callback test that is not about the code exchange itself: the signed state is a plain string, so no fake Shopify server is needed. Expiry and real signatures are `HttpShopifyOAuthService`'s. |
 | `withDssApp(deps) { client -> }` (`helper/DssApp.kt`) | the running service | any request → response test: it mounts the production `dssModule` under `testApplication`. Pass `authenticateAsMonolith = true` for the monolith-facing routes, and `warmUp = WarmUp(budget) { …; WarmUpVerdict.TakeTraffic }` to test the readiness gate (the default is `WarmUp.NONE`: the app is ready at once and no fake sees a warm-up call). The application starts on the first request; call `startApplication()` before polling `deps.readiness`. It hands back whatever the block answers, for a value that outlives the application. |
-| `FakeWarmUpLoopbackService` | `WarmUpLoopbackService` | the warm-up workflow: set `shopifyStoreStatusCode` / `webhookDeliveryStatus` (`null` is no answer), `shopifyStoreStatusBearerRejected = true` for our bearer provider's challenge, and read `shopifyStoreStatusCalls` / `webhookDeliveryCalls`, each recording the shop and the trace id. |
-| `contractDocument(...)`, `ORDERS_PATH`, `STORES_PATH`, `ORDER_SCHEMAS` (`fixture/ContractDocumentFixtures.kt`) | a monolith OpenAPI document | the contract drift comparison: a small document stated as the parts a case is about; `readCheckedInContractCopy()` is the real one. |
+| `postJson(path, body)` / `putJson(path, body)` (`helper/jsonRequests.kt`) | a JSON request from the monolith | every request with a JSON body: a DTO is encoded by the client's `AppJson`, a `String` goes out as written. A trailing block adds what the case is about, such as a header. |
+| `errorMessage()` (`helper/errorMessage.kt`) | decoding an `ApiError` | asserting on the `error` of a JSON failure, rather than substring-matching the raw body. |
+| `syncRequest(...)`, `trackingUpdateRequest(...)` (`fixture/ShipmentFixtures.kt`) | the monolith's sync and tracking bodies | every test of those routes, their workflows or their validators: order 1001 of `acme`, one default `shipment()`, its tracking number in transit. |
+| `standardBucket(available)`, `throttledError(...)` (`fixture/ShopifyThrottleFixtures.kt`) | a shop's point bucket and Shopify's throttle | a rate-budget or throttle case: a 1,000-point bucket refilling at 50 a second, and the `THROTTLED` Graphql error. A wire-level test that decodes one keeps the literal it expects. |
+| `FakeWarmUpLoopbackService` | `WarmUpLoopbackService` | the warm-up workflow: set `webhookDeliveryStatus` (`null` is no answer) and read `webhookDeliveryCalls`, each recording the shop and the trace id. |
+| `contractDocument(...)`, `ORDERS_PATH`, `STORES_PATH`, `ORDER_SCHEMAS` (`fixture/ContractDocumentFixtures.kt`) | a monolith OpenAPI document | the contract drift comparison: a small document stated as the parts a case is about. |
 | `withFakeShopifyServer { server, client -> }` / `withFakeMonolithServer { server, baseUrl -> }` (`helper/fakeServers.kt`) | a fake upstream's lifecycle | every test that needs one. Starts it, hands it over, stops it. Never write a `@BeforeAll`/`@AfterAll` of your own (checked); a server a `PER_CLASS` test shares between its methods is a field marked `@AutoClose`. `shopifyServiceOn(client)` builds the production Graphql service in front of the Shopify one. |
 | `testHttpClient()` (`helper/testHttpClient.kt`) | an outbound client | talking to a fake server. Its timeouts are a 30-second backstop against a fake that never answers, never a deadline a test asserts on; a test *about* a timeout passes its own, short one. `throwingHttpClient(cause)` fails every request before the wire. |
 | `awaitUntil { }` / `awaitUntilBlocking { }` (`helper/awaitUntil.kt`) | a polling loop | anything that becomes true on another coroutine or thread. Both are bounded and answer whether the condition held, so the test asserts the fact. Never write a bare `while` loop and never `Thread.sleep` to wait (a `Thread.sleep` in a `*Test.kt` fails the build). |
@@ -76,8 +80,9 @@ missing `awaitUntil`. `TestSuiteArchitectureTest` allows `runTest` only in the f
   `embeddedServer` or an `HttpClient` in a test. A single Ktor plugin is tested the same way, with a bare
   `testApplication { application { installX() } }` (`InstallCallIdTest`, `InstallStatusPagesTest`): the test engine
   dispatches on the IO pool, so even the MDC-across-suspension case needs no socket.
-- Send JSON through `AppJson`; decode the response into the generated DTO (`SyncShipmentsWithFulfillmentsResponse`,
-  `ApiError`) rather than substring-matching the body.
+- Send JSON through `AppJson` (`postJson` / `putJson`);
+  decode the response into the generated DTO (`SyncShipmentsWithFulfillmentsResponse`, `ApiError`)
+  rather than substring-matching the body.
 - Assert the status **and** the effect: `assert(r.status == HttpStatusCode.OK)` plus
   `assert(monolith.createOrderCalls.single().shopifyOrderId == 1001L)`.
 - Every handler test covers, besides the happy path, the unauthenticated request (`401`) and the "no Admin token"
@@ -146,18 +151,18 @@ fake to find out which shape this method uses.
 produce the same annotation and JUnit cannot tell them apart — it exists for multiplatform code, which this is not.
 Two spellings for one concept only cost a reader a moment of doubt, and `kotlin.test` drags `assertEquals` and friends
 into scope beside it, which this suite forbids. Likewise `@BeforeEach` / `@AfterEach`, not `@BeforeTest` / `@AfterTest`.
-`TestSuiteArchitectureTest` fails any reference to `kotlin.test`, imported or fully qualified.
+`TestSuiteArchitectureTest` fails any import from `kotlin.test` and any annotation spelled `@kotlin.test.…`.
 
 That rule is also why `build.gradle.kts` declares `src/**/*.kt` and `test/**/*.kt` as inputs of the `test` task. The
-architecture rules read the sources as text, and Gradle otherwise keys the task on the bytecode alone — so a change
+architecture rules read the source files, not the classes, and Gradle otherwise keys the task on the bytecode alone — so a change
 that compiles to identical classes is served from the build cache with the rules never run. Swapping the JUnit
 annotation for its `kotlin.test` typealias is exactly that change, and it hid from the rule until the inputs were
 declared. Anything else that reads a file rather than a class has the same requirement.
 
 
 ## No mock frameworks, no new test dependencies
-The dependency policy in `CLAUDE.md` applies to `test/` too. A fake is a class implementing our own interface; a
-reference to MockK or Mockito fails `TestSuiteArchitectureTest`.
+The dependency policy in `CLAUDE.md` applies to `test/` too. A fake is a class implementing our own interface; an
+import of MockK or Mockito fails `TestSuiteArchitectureTest`.
 
 Two test-only libraries are declared, both already on the runtime classpath before they were named:
 `junit-platform-launcher` (the `LauncherSessionListener` above) and `kotlinx-coroutines-test` (`runTest`, for the

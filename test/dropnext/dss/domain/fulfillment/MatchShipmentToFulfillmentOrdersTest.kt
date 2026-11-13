@@ -134,7 +134,7 @@ class MatchShipmentToFulfillmentOrdersTest {
     val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 5))
     val shipment = Shipment(
       trackingNumber = "1Z999",
-      carrier = "UPS",
+      trackingCompany = "UPS",
       trackingUrl = null,
       lineItems = listOf(
         ShipmentLineItem(productVariantId = 101L, quantity = 2),

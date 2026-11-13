@@ -3,7 +3,6 @@ package dropnext.dss.testutil.fixture
 import dropnext.graphql.generated.enums.CurrencyCode
 import dropnext.graphql.generated.enums.FulfillmentOrderStatus
 import dropnext.graphql.generated.enums.FulfillmentStatus
-import dropnext.graphql.generated.enums.OrderDisplayFinancialStatus
 import dropnext.graphql.generated.enums.OrderDisplayFulfillmentStatus
 import dropnext.graphql.generated.getorderfordss.Fulfillment
 import dropnext.graphql.generated.getorderfordss.FulfillmentOrder
@@ -35,7 +34,6 @@ internal val COMPLETE_PAGE = PageInfo(hasNextPage = false)
 /** [moreLineItems], [moreFulfillmentOrders] and [moreFoLineItems] each make one connection report another page. */
 internal fun minimalOrder(
   fulfillment: OrderDisplayFulfillmentStatus = OrderDisplayFulfillmentStatus.UNFULFILLED,
-  financial: OrderDisplayFinancialStatus = OrderDisplayFinancialStatus.PAID,
   moreLineItems: Boolean = false,
   moreFulfillmentOrders: Boolean = false,
   moreFoLineItems: Boolean = false,
@@ -63,7 +61,6 @@ internal fun minimalOrder(
       MoneyBag(
         shopMoney = MoneyV2(amount = "39.98", currencyCode = CurrencyCode.USD),
       ),
-    displayFinancialStatus = financial,
     displayFulfillmentStatus = fulfillment,
     shippingAddress = null,
     lineItems = LineItemConnection(
@@ -107,9 +104,8 @@ internal fun minimalOrder(
 internal fun orderWithFoQuantities(
   remaining: Int,
   fulfillment: OrderDisplayFulfillmentStatus = OrderDisplayFulfillmentStatus.UNFULFILLED,
-  financial: OrderDisplayFinancialStatus = OrderDisplayFinancialStatus.PAID,
 ): Order {
-  val base = minimalOrder(fulfillment = fulfillment, financial = financial)
+  val base = minimalOrder(fulfillment = fulfillment)
   val foLine =
     base.fulfillmentOrders.edges.single().node.lineItems.edges.single().node.copy(
       remainingQuantity = remaining,

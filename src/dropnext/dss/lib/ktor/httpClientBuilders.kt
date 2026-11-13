@@ -29,7 +29,7 @@ private val log = KotlinLogging.logger {}
 
 /**
  * How long opening a connection may take, to Shopify and to the monolith alike. Both answer from well-connected data
- * centres, where a TCP and TLS handshake takes tens of milliseconds; five seconds is a host that is not there, and waiting
+ * centers, where a TCP and TLS handshake takes tens of milliseconds; five seconds is a host that is not there, and waiting
  * longer would only eat into the budget of the request that needs the connection.
  */
 const val CONNECT_TIMEOUT_MILLIS = 5_000L
