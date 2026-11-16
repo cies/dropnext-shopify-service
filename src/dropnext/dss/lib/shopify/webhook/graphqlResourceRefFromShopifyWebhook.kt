@@ -1,6 +1,7 @@
 package dropnext.dss.lib.shopify.webhook
 
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyProductRef
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.lib.json.AppJson
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -17,7 +18,7 @@ import kotlinx.serialization.json.longOrNull
  * Resolves an Admin Graphql ID from a Shopify HTTP webhook JSON body.
  * Uses `admin_graphql_api_id` when present; otherwise builds `gid://shopify/{Product|Order}/{id}` from `id`.
  */
-fun graphqlResourceIdFromShopifyWebhook(topic: String, bodyUtf8: String): String? {
+fun graphqlResourceRefFromShopifyWebhook(topic: String, bodyUtf8: String): String? {
   val root = parseWebhookBody(bodyUtf8) ?: return null
   root["admin_graphql_api_id"]?.jsonPrimitive?.contentOrNull?.let { return it }
   val numericId = numericIdOf(root) ?: return null
@@ -33,8 +34,12 @@ fun graphqlResourceIdFromShopifyWebhook(topic: String, bodyUtf8: String): String
  * The product id of a `products/delete` webhook. Its body is `{"id": …}` and nothing more: the
  * product is gone by the time it fires, so this id is all there is to tell the monolith.
  */
-fun productIdFromProductWebhook(bodyUtf8: String): ShopifyProductId? =
-  parseWebhookBody(bodyUtf8)?.let(::numericIdOf)?.let(::ShopifyProductId)
+fun productRefFromProductWebhook(bodyUtf8: String): ShopifyProductRef? =
+  parseWebhookBody(bodyUtf8)?.let(::numericIdOf)?.let(::ShopifyProductRef)
+
+/** Shopify's id of the shop an `app/uninstalled` webhook is about; its body is the shop object, `id` included. */
+fun shopRefFromAppUninstalledWebhook(bodyUtf8: String): ShopifyShopRef? =
+  parseWebhookBody(bodyUtf8)?.let(::numericIdOf)?.let(::ShopifyShopRef)
 
 private fun parseWebhookBody(bodyUtf8: String): JsonObject? =
   runCatching { AppJson.parseToJsonElement(bodyUtf8).jsonObject }.getOrNull()

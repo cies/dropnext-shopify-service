@@ -23,15 +23,15 @@ class LogMonolithFailureTest {
   fun `a 5xx is an error line carrying the monolith's trace id and the extra context`() {
     val error = rejected(500, """{"error":"db down","code":"InternalError","trace_id":"mt-1"}""")
 
-    val lines = capturingLogs { logMonolithFailure("postCreateOrder", error, "shopifyOrderId=1001") }
+    val lines = capturingLogs { logMonolithFailure("postCreateOrder", error, "shopifyOrderRef=1001") }
 
     val line = lines.single()
     assert(line.startsWith("ERROR"))
     assert("Monolith postCreateOrder failed: status=500" in line)
-    assert("monolith_trace_id=mt-1" in line)
+    assert("monolithTraceId=mt-1" in line)
     assert("code=InternalError" in line)
     assert("message=db down" in line)
-    assert("shopifyOrderId=1001" in line)
+    assert("shopifyOrderRef=1001" in line)
   }
 
   @Test
@@ -71,6 +71,6 @@ class LogMonolithFailureTest {
   fun `a body without any known field is reported as unknown rather than blank`() {
     val lines = capturingLogs { logMonolithFailure("getStore", rejected(502, "")) }
 
-    assert("monolith_error=unknown" in lines.single())
+    assert("monolithError=unknown" in lines.single())
   }
 }

@@ -13,8 +13,8 @@ fun FulfillmentOrderStatus.isOpenForFulfillment(): Boolean = when (this) {
 
 /** An open fulfillment-order line with the id of the order it sits on: all the shipment plan reads from the order. */
 data class OpenFulfillmentLine(
-  val fulfillmentOrderId: String,
-  val variantId: Long,
+  val fulfillmentOrderRef: String,
+  val variantRef: Long,
   val line: FulfillmentOrderLineItem,
 )
 
@@ -30,12 +30,12 @@ fun openFulfillmentLines(order: Order): Map<Long, List<OpenFulfillmentLine>> =
       fulfillmentOrder.lineItems.edges.mapNotNull { edge ->
         // A line whose variant id cannot be read can never match a shipment line, so it is left out here rather
         // than filtered at every lookup.
-        val variantId = edge.node.variant?.legacyResourceId?.toLongOrNull()
+        val variantRef = edge.node.variant?.legacyResourceId?.toLongOrNull()
           ?: return@mapNotNull null
-        OpenFulfillmentLine(fulfillmentOrder.id, variantId, edge.node)
+        OpenFulfillmentLine(fulfillmentOrder.id, variantRef, edge.node)
       }
     }
-    .groupBy { it.variantId }
+    .groupBy { it.variantRef }
 
 /**
  * What is left on this line once the plan so far is honored. Sync is additive and never cancels, so this starts

@@ -24,8 +24,8 @@ class RequestValidationTest {
 
   @Test
   fun `a shopify order id is positive`() {
-    assert(validateShopifyOrderId(1L).isEmpty())
-    assert(validateShopifyOrderId(0L).single() == "invalid shopify_order_id: must be positive")
-    assert(validateShopifyOrderId(-1L).size == 1)
+    assert(validateShopifyOrderRef(1L).isEmpty())
+    assert(validateShopifyOrderRef(0L).single() == "invalid shopify_order_ref: must be positive")
+    assert(validateShopifyOrderRef(-1L).size == 1)
   }
 }

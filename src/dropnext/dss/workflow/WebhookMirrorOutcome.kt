@@ -45,7 +45,7 @@ enum class WebhookSkipReason {
   NO_ADMIN_TOKEN,
 
   /** The body carries no id to load the resource by. */
-  NO_RESOURCE_ID,
+  NO_RESOURCE_REF,
 
   /** Shopify no longer has the product the webhook announced; its `products/delete` follows. */
   PRODUCT_GONE,
@@ -55,6 +55,13 @@ enum class WebhookSkipReason {
 
   /** A topic the service does not subscribe to, such as a delivery for a subscription an earlier version left behind: acknowledged, not mirrored. */
   TOPIC_NOT_MIRRORED,
+
+  /**
+   * An `app/uninstalled` while Shopify still accepts the shop's current token: an uninstall delivered after a
+   * reinstall, or a captured delivery replayed, since the signature covers the body alone and the body is the same
+   * for every uninstall of a shop. Forwarding it would disconnect a store that is installed.
+   */
+  UNINSTALL_NOT_CONFIRMED,
 }
 
 /**

@@ -130,9 +130,9 @@ class WarmUpBeforeTakingTrafficTest {
       monolith = FakeMonolithService().apply { getStoreTransportFailure = true },
       loopback = FakeWarmUpLoopbackService().apply { webhookDeliveryStatus = 200 },
     )
-    assert(report.outbound.logLine().startsWith("Warm-up outbound done took_ms="))
-    assert(report.outbound.logLine().endsWith(" check_monolith_accepts_our_key=failed error=monolith_transport"))
-    assert(report.inbound.logLine().startsWith("Warm-up inbound done took_ms="))
+    assert(report.outbound.logLine().startsWith("Warm-up outbound done tookMs="))
+    assert(report.outbound.logLine().endsWith(" checkMonolithAcceptsOurKey=failed error=monolith_transport"))
+    assert(report.inbound.logLine().startsWith("Warm-up inbound done tookMs="))
     assert(report.inbound.logLine().endsWith(" webhook=200"))
     assert(report.anyFailed)
   }
@@ -144,7 +144,7 @@ class WarmUpBeforeTakingTrafficTest {
     val lines = capturingLogs { runBlocking { warmUp(monolith = FakeMonolithService().apply { getStoreRejectionStatus = 401 }) } }
     val outbound = lines.single { "Warm-up outbound done" in it }
     assert(outbound.startsWith("ERROR "))
-    assert(outbound.contains(" check_monolith_accepts_our_key=rejected error=monolith_401"))
+    assert(outbound.contains(" checkMonolithAcceptsOurKey=rejected error=monolith_401"))
   }
 
   /** `startWarmUp` mints the id, so the delivery's own `Webhook done` line is found with the warm-up's. */

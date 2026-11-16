@@ -33,8 +33,8 @@ class CalculateShopifyMutationsTest {
     assert(create.trackingNumber == "1Z999")
     assert(create.trackingCompany == "UPS")
     assert(create.lineItems.single().quantity == 1)
-    assert(create.lineItems.single().fulfillmentOrderId == "gid://shopify/FulfillmentOrder/301")
-    assert(create.lineItems.single().lineItemId == "gid://shopify/FulfillmentOrderLineItem/401")
+    assert(create.lineItems.single().fulfillmentOrderRef == "gid://shopify/FulfillmentOrder/301")
+    assert(create.lineItems.single().lineItemRef == "gid://shopify/FulfillmentOrderLineItem/401")
   }
 
   /** One parcel is one fulfillment, however many fulfillment orders Shopify routed its lines to. */
@@ -46,13 +46,13 @@ class CalculateShopifyMutationsTest {
       create == ShopifyMutation.FulfillmentCreate(
         lineItems = listOf(
           FulfillmentLine(
-            fulfillmentOrderId = "gid://shopify/FulfillmentOrder/301",
-            lineItemId = "gid://shopify/FulfillmentOrderLineItem/401",
+            fulfillmentOrderRef = "gid://shopify/FulfillmentOrder/301",
+            lineItemRef = "gid://shopify/FulfillmentOrderLineItem/401",
             quantity = 1,
           ),
           FulfillmentLine(
-            fulfillmentOrderId = "gid://shopify/FulfillmentOrder/302",
-            lineItemId = "gid://shopify/FulfillmentOrderLineItem/402",
+            fulfillmentOrderRef = "gid://shopify/FulfillmentOrder/302",
+            lineItemRef = "gid://shopify/FulfillmentOrderLineItem/402",
             quantity = 1,
           ),
         ),
@@ -73,7 +73,7 @@ class CalculateShopifyMutationsTest {
     assert(create.notifyCustomer)
   }
 
-  /** The customer already had an email for this number: a re-created fulfillment must not send a second one. */
+  /** The customer already had an email for this tracking number: a re-created fulfillment must not send a second one. */
   @Test
   fun `a create for a tracking number only on a canceled fulfillment does not notify the customer`() {
     val order = minimalOrder().copy(fulfillments = listOf(fulfillment(8000L, listOf("1Z999"), status = FulfillmentStatus.CANCELLED)))
@@ -112,7 +112,7 @@ class CalculateShopifyMutationsTest {
 
   @Test
   fun `a shipment whose variant is not on the order is skipped as not on the order`() {
-    val plan = planFor(minimalOrder(), listOf(shipment(variantId = 999L)))
+    val plan = planFor(minimalOrder(), listOf(shipment(variantRef = 999L)))
     assert(plan.mutations.isEmpty())
     assert(plan.skippedShipments.single().reason == SkipReason.NOT_ON_ORDER)
   }
@@ -140,20 +140,20 @@ class CalculateShopifyMutationsTest {
   @Test
   fun `second variant shipment does not plan cancel of the first fulfillment`() {
     val order = orderWithTwoVariantFulfillmentOrders(
-      firstVariantId = 101L,
+      firstVariantRef = 101L,
       firstRemaining = 0,
-      secondVariantId = 202L,
+      secondVariantRef = 202L,
       secondRemaining = 1,
     ).copy(
       fulfillments = listOf(
         fulfillment(8000L),
       ),
     )
-    val mutations = planFor(order, listOf(shipment(variantId = 202L, tracking = "TRK-O2"))).mutations
+    val mutations = planFor(order, listOf(shipment(variantRef = 202L, tracking = "TRK-O2"))).mutations
     assert(mutations.none { it is ShopifyMutation.FulfillmentCancel })
     val create = mutations.single() as ShopifyMutation.FulfillmentCreate
     assert(create.trackingNumber == "TRK-O2")
-    assert(create.lineItems.single().fulfillmentOrderId == "gid://shopify/FulfillmentOrder/302")
+    assert(create.lineItems.single().fulfillmentOrderRef == "gid://shopify/FulfillmentOrder/302")
   }
 
   @Test
@@ -178,9 +178,9 @@ class CalculateShopifyMutationsTest {
   @Test
   fun `mixed already-fulfilled and open variants creates only the open one`() {
     val order = orderWithTwoVariantFulfillmentOrders(
-      firstVariantId = 101L,
+      firstVariantRef = 101L,
       firstRemaining = 0,
-      secondVariantId = 202L,
+      secondVariantRef = 202L,
       secondRemaining = 1,
     ).copy(
       fulfillments = listOf(
@@ -188,8 +188,8 @@ class CalculateShopifyMutationsTest {
       ),
     )
     val shipments = listOf(
-      shipment(variantId = 101L, tracking = "TRK-H"),
-      shipment(variantId = 202L, tracking = "TRK-O"),
+      shipment(variantRef = 101L, tracking = "TRK-H"),
+      shipment(variantRef = 202L, tracking = "TRK-O"),
     )
     val mutations = planFor(order, shipments).mutations
     assert(mutations.none { it is ShopifyMutation.FulfillmentCancel })
@@ -200,15 +200,15 @@ class CalculateShopifyMutationsTest {
   @Test
   fun `the plan carries the skipped shipments in payload order with their reasons`() {
     val order = orderWithTwoVariantFulfillmentOrders(
-      firstVariantId = 101L,
+      firstVariantRef = 101L,
       firstRemaining = 0,
-      secondVariantId = 202L,
+      secondVariantRef = 202L,
       secondRemaining = 1,
     )
     val shipments = listOf(
-      shipment(variantId = 101L, tracking = "TRK-H"),
-      shipment(variantId = 999L, tracking = "TRK-U"),
-      shipment(variantId = 202L, tracking = "TRK-O"),
+      shipment(variantRef = 101L, tracking = "TRK-H"),
+      shipment(variantRef = 999L, tracking = "TRK-U"),
+      shipment(variantRef = 202L, tracking = "TRK-O"),
     )
     val plan = planFor(order, shipments)
     assert(plan.mutations.size == 1)
@@ -252,10 +252,10 @@ class CalculateShopifyMutationsTest {
 
   /** F1 was canceled, and the reload still shows it live: B must be created, not counted as fulfilled by F1. */
   @Test
-  fun `a fulfillment this run canceled does not count as fulfilling its number`() {
+  fun `a fulfillment this run canceled does not count as fulfilling its tracking number`() {
     val staleF1 = fulfillment(8000L, listOf("TRK-A"))
     val order = orderWithFoQuantities(remaining = 1).copy(fulfillments = listOf(staleF1))
-    val aftermath = CancelAftermath.nothingCanceled(order).copy(canceledFulfillmentIds = setOf(staleF1.id), orderChanged = true)
+    val aftermath = CancelAftermath.nothingCanceled(order).copy(canceledFulfillmentRefs = setOf(staleF1.id), orderChanged = true)
 
     val plan = planFor(order, listOf(shipment(tracking = "TRK-A")), aftermath)
 
@@ -263,9 +263,9 @@ class CalculateShopifyMutationsTest {
     assert(plan.alreadyFulfilledShipments.isEmpty())
   }
 
-  /** A stale fulfillment is still live, so a create would put its number on a second one. */
+  /** A stale fulfillment is still live, so a create would put its tracking number on a second one. */
   @Test
-  fun `a shipment whose number is on a blocking fulfillment is blocked, not planned`() {
+  fun `a shipment whose tracking number is on a blocking fulfillment is blocked, not planned`() {
     val stale = fulfillment(8000L, listOf(" TRK-A"))
     val order = orderWithFoQuantities(remaining = 2).copy(fulfillments = listOf(stale))
     val aftermath = CancelAftermath.nothingCanceled(order).copy(blockingFulfillments = listOf(stale))
@@ -278,8 +278,8 @@ class CalculateShopifyMutationsTest {
   }
 
   /**
-   * Shopify has carried TRK-B's package under its number, so the customer is tracking it; an older shipment that never
-   * fit must not take the room its canceled fulfillment gave back.
+   * Shopify has carried TRK-B's package under its tracking number, so the customer is tracking it;
+   * an older shipment that never fit must not take the room its canceled fulfillment gave back.
    */
   @Test
   fun `a shipment the order has carried is matched before the shipments ahead of it in the request`() {
@@ -300,7 +300,7 @@ class CalculateShopifyMutationsTest {
   fun `whether a create notifies is decided against the order before the cancels`() {
     val before = orderWithFoQuantities(remaining = 0).copy(fulfillments = listOf(fulfillment(8000L, listOf("TRK-A"))))
     val after = orderWithFoQuantities(remaining = 2)
-    val aftermath = CancelAftermath.nothingCanceled(before).copy(canceledFulfillmentIds = setOf("gid://shopify/Fulfillment/8000"), orderChanged = true)
+    val aftermath = CancelAftermath.nothingCanceled(before).copy(canceledFulfillmentRefs = setOf("gid://shopify/Fulfillment/8000"), orderChanged = true)
 
     val plan = planFor(after, listOf(shipment(tracking = "TRK-A"), shipment(tracking = "TRK-C")), aftermath)
 

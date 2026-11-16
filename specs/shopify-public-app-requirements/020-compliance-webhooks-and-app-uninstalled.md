@@ -9,6 +9,12 @@ Terms require deleting a merchant's data within 30 days of an uninstall from cus
 does not learn of one.
 Repos: monolith first (it holds the data and serves the contract), then the DSS; the app configuration in Shopify.
 
+**`app/uninstalled` moved out of this spec** (2026-11-13): the monolith's
+`specs/add-whop-as-a-sales-channel/140-disconnect-a-shopify-store-on-uninstall.md` specifies it, ahead of the
+compliance topics, and this repo's [`refs-and-app-uninstalled/020`](../refs-and-app-uninstalled/020-app-uninstalled-disconnects-the-store.md)
+specifies the DSS's part. It registers the topic through the API (open question 4, for this topic).
+What this spec says of the uninstall stays as background; the compliance topics remain its own.
+
 
 ## Problem
 

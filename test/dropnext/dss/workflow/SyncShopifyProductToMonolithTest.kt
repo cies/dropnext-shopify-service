@@ -37,7 +37,7 @@ class SyncShopifyProductToMonolithTest {
   @ResourceLock(GLOBAL_LOG_REGISTRY)
   fun `a product whose status this build does not know is mirrored as a draft and warned about`() {
     val monolith = FakeMonolithService()
-    val product = sampleProduct(legacyResourceId = "501", variantId = "9001", status = GraphqlProductStatus.__UNKNOWN_VALUE)
+    val product = sampleProduct(legacyResourceId = "501", variantRef = "9001", status = GraphqlProductStatus.__UNKNOWN_VALUE)
     val shopify = FakeShopifyGraphqlService().apply { productByIdResult = Success(ShopProduct(product, "EUR")) }
 
     val lines = capturingLogs { runBlocking { syncShopifyProductToMonolith(shopify, monolith, PRODUCT_GID, statusWarning) } }
@@ -45,15 +45,15 @@ class SyncShopifyProductToMonolithTest {
     assert(lines.value == WebhookMirrorOutcome.Mirrored)
     assert(monolith.upsertProductVariantsCalls.single().productVariants.single().productStatus == ProductStatus.DRAFT)
     val line = lines.single { "Shopify product status unknown to this build" in it }
-    assert("product_id=501" in line)
-    assert("api_version=${Config.SHOPIFY_API_VERSION}" in line)
+    assert("productRef=501" in line)
+    assert("apiVersion=${Config.SHOPIFY_API_VERSION}" in line)
   }
 
   @Test
   fun `loads the product by gid and upserts its variants under the shop's subdomain and currency`() = runBlocking {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService().apply {
-      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "501", variantId = "9001"), "EUR"))
+      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "501", variantRef = "9001"), "EUR"))
     }
 
     val outcome = syncShopifyProductToMonolith(shopify, monolith, PRODUCT_GID, statusWarning)
@@ -62,7 +62,7 @@ class SyncShopifyProductToMonolithTest {
     assert(shopify.productByIdCalls == listOf(PRODUCT_GID))
     val upsert = monolith.upsertProductVariantsCalls.single()
     assert(upsert.shopifySubdomain == "acme")
-    assert(upsert.productVariants.single().productVariantId == 9001L)
+    assert(upsert.productVariants.single().shopifyVariantRef == 9001L)
     assert(upsert.productVariants.single().priceCurrency == "EUR")
     // The load fails rather than return part of a product, so the variants sent are all of them.
     assert(upsert.productVariantsComplete == true)
@@ -82,7 +82,7 @@ class SyncShopifyProductToMonolithTest {
 
     assert(outcome == WebhookMirrorOutcome.Mirrored)
     val upsert = monolith.upsertProductVariantsCalls.single()
-    assert(upsert.productVariants.map { it.productVariantId } == listOf(9001L))
+    assert(upsert.productVariants.map { it.shopifyVariantRef } == listOf(9001L))
     assert(upsert.productVariantsComplete == false)
   }
 
@@ -128,7 +128,7 @@ class SyncShopifyProductToMonolithTest {
     assert(outcome == WebhookMirrorOutcome.Mirrored)
     assert(shopify.productByIdCursors == listOf(null, "c1"))
     val upsert = monolith.upsertProductVariantsCalls.single()
-    assert(upsert.productVariants.map { it.productVariantId } == (1L..150L).toList())
+    assert(upsert.productVariants.map { it.shopifyVariantRef } == (1L..150L).toList())
     assert(upsert.productVariantsComplete == true)
   }
 
@@ -178,7 +178,7 @@ class SyncShopifyProductToMonolithTest {
   fun `a product without a mappable variant is not sent`() = runBlocking {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService().apply {
-      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "501", variantId = null), "EUR"))
+      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "501", variantRef = null), "EUR"))
     }
 
     val outcome = syncShopifyProductToMonolith(shopify, monolith, PRODUCT_GID, statusWarning)
@@ -193,7 +193,7 @@ class SyncShopifyProductToMonolithTest {
   fun `a monolith 500 on the upsert is a transient failure logged with the monolith's trace id`() {
     val monolith = FakeMonolithService().apply { upsertProductVariantsStatus = 500 }
     val shopify = FakeShopifyGraphqlService().apply {
-      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "501", variantId = "9001"), "EUR"))
+      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "501", variantRef = "9001"), "EUR"))
     }
 
     val lines = capturingLogs { runBlocking { syncShopifyProductToMonolith(shopify, monolith, PRODUCT_GID, statusWarning) } }
@@ -207,7 +207,7 @@ class SyncShopifyProductToMonolithTest {
     val line = lines.single { "Monolith upsertProductVariants failed" in it }
     assert(line.startsWith("ERROR"))
     assert("status=500" in line)
-    assert("monolith_trace_id=fake-upsert" in line)
+    assert("monolithTraceId=fake-upsert" in line)
   }
 }
 

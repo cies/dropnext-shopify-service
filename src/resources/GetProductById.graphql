@@ -6,11 +6,9 @@ query GetProductById($id: ID!, $mediaFirst: Int!, $variantsFirst: Int!, $variant
     legacyResourceId
     title
     description
-    descriptionHtml
     vendor
     productType
     tags
-    handle
     status
     publishedAt
     createdAt
@@ -51,7 +49,6 @@ query GetProductById($id: ID!, $mediaFirst: Int!, $variantsFirst: Int!, $variant
           legacyResourceId
           title
           sku
-          barcode
           price
           selectedOptions {
             name

@@ -52,6 +52,10 @@ class InMemoryShopTokenStore(
     tokens.remove(shop, token)
   }
 
+  override fun forgetAll(shop: ShopDomain) {
+    tokens.remove(shop)
+  }
+
   /** What is cached right now, without consulting the fallback — for diagnostics and tests. */
   fun cached(shop: ShopDomain): ShopifyAdminToken? = tokens[shop]
 }

@@ -24,8 +24,9 @@ private const val CALLBACK_URL = "https://dss.example/webhooks/shopify"
 private const val OLD_CALLBACK_URL = "https://old-tunnel.example/webhooks/shopify"
 private const val OLDER_CALLBACK_URL = "https://older-tunnel.example/webhooks/shopify"
 private const val PUBSUB_URI = "pubsub://analytics-project:shopify-orders"
-private const val REGISTERED_SUBSCRIPTION_ID = "gid://shopify/WebhookSubscription/9999"
-private val ALL_TOPICS = setOf("PRODUCTS_CREATE", "PRODUCTS_UPDATE", "PRODUCTS_DELETE", "ORDERS_CREATE")
+private const val REGISTERED_SUBSCRIPTION_REF = "gid://shopify/WebhookSubscription/9999"
+private val ALL_TOPICS = setOf("PRODUCTS_CREATE", "PRODUCTS_UPDATE", "PRODUCTS_DELETE", "ORDERS_CREATE", "APP_UNINSTALLED")
+private val SHOP_ID_AND_DOMAIN_FIELDS = listOf("id", "myshopify_domain")
 private val ID_ONLY_FIELDS = listOf("id", "admin_graphql_api_id")
 
 
@@ -45,25 +46,28 @@ class RegisterShopifyWebhooksTest {
   // ---------- registering ----------
 
   @Test
-  fun `a first install registers all four topics and reports each as added`() = runBlocking {
+  fun `a first install registers all five topics and reports each as added`() = runBlocking {
     stubExistingSubscriptions(emptyList())
     stubRegisterOk()
 
     val report = registerShopifyWebhooks(shopify, CALLBACK_URL)
 
-    assert(shopify.registerWebhookCalls.size == 4)
+    assert(shopify.registerWebhookCalls.size == 5)
     assert(report.topics.map { it.topic }.toSet() == ALL_TOPICS)
     assert(report.topics.all { it.status is WebhookTopicStatus.Added })
-    assert(report.addedCount == 4)
+    assert(report.addedCount == 5)
     assert(report.failures.isEmpty())
     val added = report.topics.first().status as WebhookTopicStatus.Added
-    assert(added.subscription.id == REGISTERED_SUBSCRIPTION_ID)
+    assert(added.subscription.id == REGISTERED_SUBSCRIPTION_REF)
     assert(added.subscription.uri == CALLBACK_URL)
   }
 
-  /** Every topic whose resource is loaded through Graphql after the delivery; a deleted product's payload is its id already. */
+  /**
+   * Id-only for every topic whose resource is loaded through Graphql after the delivery; a deleted product's payload is
+   * its id already; an uninstall's is the shop, of which only its id and domain are needed.
+   */
   @Test
-  fun `registers id-only include fields for every topic but products delete`() = runBlocking {
+  fun `registers the declared include fields of every topic`() = runBlocking {
     stubExistingSubscriptions(emptyList())
     stubRegisterOk()
 
@@ -75,8 +79,23 @@ class RegisterShopifyWebhooksTest {
       "PRODUCTS_CREATE" to ID_ONLY_FIELDS,
       "PRODUCTS_DELETE" to null,
       "ORDERS_CREATE" to ID_ONLY_FIELDS,
+      "APP_UNINSTALLED" to SHOP_ID_AND_DOMAIN_FIELDS,
     )
     assert(fieldsByTopic == expected)
+  }
+
+  /** The uninstall's payload is the shop, its owner's contact details included: a full subscription is cut back. */
+  @Test
+  fun `an app uninstalled subscription with other fields is updated back to the shop's id and domain`() = runBlocking {
+    val wider = subscription(1, "APP_UNINSTALLED", CALLBACK_URL, includeFields = listOf("id", "myshopify_domain", "email"))
+    stubExistingSubscriptions(activeAtCallbackUrl(except = "APP_UNINSTALLED") + wider)
+    stubUpdated(1, "APP_UNINSTALLED", CALLBACK_URL, SHOP_ID_AND_DOMAIN_FIELDS)
+
+    val report = registerShopifyWebhooks(shopify, CALLBACK_URL)
+
+    assert(shopify.updateWebhookSubscriptionCalls.single().includeFields == SHOP_ID_AND_DOMAIN_FIELDS)
+    assert(shopify.registerWebhookCalls.isEmpty())
+    assert(report.topics.single { it.topic == "APP_UNINSTALLED" }.status is WebhookTopicStatus.Updated)
   }
 
   /** The reinstall: everything is already there, so nothing is sent and nothing fails. */
@@ -89,7 +108,7 @@ class RegisterShopifyWebhooksTest {
 
     assert(shopify.registerWebhookCalls.isEmpty())
     assert(shopify.updateWebhookSubscriptionCalls.isEmpty())
-    assert(report.activeCount == 4)
+    assert(report.activeCount == 5)
     assert(report.addedCount == 0)
     assert(report.failures.isEmpty())
   }
@@ -101,9 +120,9 @@ class RegisterShopifyWebhooksTest {
 
     val report = registerShopifyWebhooks(shopify, CALLBACK_URL)
 
-    assert(shopify.registerWebhookCalls.size == 2)
+    assert(shopify.registerWebhookCalls.size == 3)
     assert(report.activeCount == 2)
-    assert(report.addedCount == 2)
+    assert(report.addedCount == 3)
     assert(report.topics.single { it.topic == "PRODUCTS_CREATE" }.status is WebhookTopicStatus.Active)
     assert(report.topics.single { it.topic == "PRODUCTS_DELETE" }.status is WebhookTopicStatus.Added)
   }
@@ -115,7 +134,7 @@ class RegisterShopifyWebhooksTest {
 
     val report = registerShopifyWebhooks(shopify, CALLBACK_URL)
 
-    assert(report.failures.size == 4)
+    assert(report.failures.size == 5)
     assert(report.failures.all { "scope missing" in (it.status as WebhookTopicStatus.Failed).error })
     assert(report.failures.map { it.topic }.toSet() == ALL_TOPICS)
   }
@@ -128,8 +147,8 @@ class RegisterShopifyWebhooksTest {
 
     val report = registerShopifyWebhooks(shopify, CALLBACK_URL)
 
-    assert(shopify.registerWebhookCalls.size == 4)
-    assert(report.addedCount == 4)
+    assert(shopify.registerWebhookCalls.size == 5)
+    assert(report.addedCount == 5)
     assert(report.failures.isEmpty())
   }
 
@@ -144,7 +163,7 @@ class RegisterShopifyWebhooksTest {
     val report = registerShopifyWebhooks(shopify, CALLBACK_URL)
 
     val updated = shopify.updateWebhookSubscriptionCalls.single()
-    assert(updated.subscriptionId == "gid://shopify/WebhookSubscription/1")
+    assert(updated.subscriptionRef == "gid://shopify/WebhookSubscription/1")
     assert(updated.callbackUrl == CALLBACK_URL)
     assert(updated.includeFields == ID_ONLY_FIELDS)
     assert(shopify.registerWebhookCalls.isEmpty())
@@ -230,7 +249,7 @@ class RegisterShopifyWebhooksTest {
 
     val report = registerShopifyWebhooks(shopify, CALLBACK_URL)
 
-    assert(shopify.updateWebhookSubscriptionCalls.single().subscriptionId == "gid://shopify/WebhookSubscription/1")
+    assert(shopify.updateWebhookSubscriptionCalls.single().subscriptionRef == "gid://shopify/WebhookSubscription/1")
     val ordersCreate = report.topics.single { it.topic == "ORDERS_CREATE" }
     assert(ordersCreate.status is WebhookTopicStatus.Updated)
     assert(ordersCreate.stale.map { it.id } == listOf("gid://shopify/WebhookSubscription/2"))
@@ -247,7 +266,7 @@ class RegisterShopifyWebhooksTest {
     val report = registerShopifyWebhooks(shopify, CALLBACK_URL)
 
     val repointed = shopify.updateWebhookSubscriptionCalls.single()
-    assert(repointed.subscriptionId == "gid://shopify/WebhookSubscription/1")
+    assert(repointed.subscriptionRef == "gid://shopify/WebhookSubscription/1")
     assert(repointed.callbackUrl == CALLBACK_URL)
     assert(repointed.includeFields == ID_ONLY_FIELDS)
     assert(shopify.registerWebhookCalls.isEmpty())
@@ -269,7 +288,7 @@ class RegisterShopifyWebhooksTest {
 
     val report = registerShopifyWebhooks(shopify, CALLBACK_URL)
 
-    assert(shopify.updateWebhookSubscriptionCalls.single().subscriptionId == "gid://shopify/WebhookSubscription/1")
+    assert(shopify.updateWebhookSubscriptionCalls.single().subscriptionRef == "gid://shopify/WebhookSubscription/1")
     val productsUpdate = report.topics.single { it.topic == "PRODUCTS_UPDATE" }
     assert(productsUpdate.status is WebhookTopicStatus.Repointed)
     assert(productsUpdate.stale.map { it.id } == listOf("gid://shopify/WebhookSubscription/2"))
@@ -411,7 +430,7 @@ class RegisterShopifyWebhooksTest {
     val report = reregisterShopifyWebhooks(shopify, CALLBACK_URL).successValue()
 
     assert(report.topics.single { it.topic == "PRODUCTS_UPDATE" }.status is WebhookTopicStatus.Updated)
-    assert(report.activeCount == 3)
+    assert(report.activeCount == 4)
     assert(report.deletedCount == 1)
   }
 
@@ -464,7 +483,7 @@ class RegisterShopifyWebhooksTest {
     val ordersCreate = report.topics.single { it.topic == "ORDERS_CREATE" }
     assert(ordersCreate.status is WebhookTopicStatus.Missing)
     assert(ordersCreate.stale.map { it.uri } == listOf(OLD_CALLBACK_URL))
-    assert(report.missingCount == 3)
+    assert(report.missingCount == 4)
     assert(report.staleCount == 2)
   }
 
@@ -566,7 +585,7 @@ class RegisterShopifyWebhooksTest {
     val repointFailed = lines.single { "Webhook subscription repoint failed" in it }
     assert(
       repointFailed.startsWith(
-        "WARN Webhook subscription repoint failed topic=ORDERS_CREATE id=gid://shopify/WebhookSubscription/1 previousUri=$OLD_CALLBACK_URL error=",
+        "WARN Webhook subscription repoint failed topic=ORDERS_CREATE subscriptionGid=gid://shopify/WebhookSubscription/1 previousUri=$OLD_CALLBACK_URL error=",
       ),
     )
     assert("Webhook subscription does not exist" in repointFailed)
@@ -599,7 +618,7 @@ class RegisterShopifyWebhooksTest {
     val lines = capturingLogs { runBlocking { registerShopifyWebhooks(shopify, CALLBACK_URL) } }
 
     val failed = lines.single { "Webhook subscription deletion failed" in it }
-    assert(failed.startsWith("WARN Webhook subscription deletion failed topic=ORDERS_UPDATED id=gid://shopify/WebhookSubscription/1 error="))
+    assert(failed.startsWith("WARN Webhook subscription deletion failed topic=ORDERS_UPDATED subscriptionGid=gid://shopify/WebhookSubscription/1 error="))
   }
 
   // ---------- helpers ----------
@@ -633,7 +652,7 @@ class RegisterShopifyWebhooksTest {
   }
 
   private fun stubRegisterOk() {
-    shopify.registerWebhookResult = Success(REGISTERED_SUBSCRIPTION_ID)
+    shopify.registerWebhookResult = Success(REGISTERED_SUBSCRIPTION_REF)
   }
 
   private fun stubUpdated(

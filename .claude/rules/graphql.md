@@ -55,7 +55,7 @@ deprecated API use").
   mutation payload's `userErrors` are `ShopifyError.UserError`, an absent resource is `ShopifyError.NotFound`. Each knows
   whether a retry can help (`isRetryable`). A caller pattern-matches on `Success` / `Failure` and never reads
   `response.errors`.
-- A method answers our own types where it can (`ShopIdentityInfo`, `ShopifyFulfillmentId`, `WebhookSubscriptionStatus`)
+- A method answers our own types where it can (`ShopIdentityInfo`, `ShopifyFulfillmentRef`, `WebhookSubscriptionStatus`)
   and a generated snapshot only where a mapper needs the whole thing (`Order`, `Product`).
 - The client never sends a nullable variable whose value is `null`: graphql-kotlin's serializer sets
   `encodeDefaults = false` after applying any configuration of ours, and an input field left out is, to Shopify, a

@@ -2,7 +2,7 @@ package dropnext.dss.workflow
 
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
-import dropnext.dss.domain.ShopifyFulfillmentEventId
+import dropnext.dss.domain.ShopifyFulfillmentEventRef
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyFulfillmentEvent
 import dropnext.dss.testutil.fake.FakeShopifyGraphqlService
@@ -79,12 +79,12 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent attaches the event to the fulfillment carrying the tracking number`() = runBlocking {
     val shopify = FakeShopifyGraphqlService().apply {
       orderForDssResult = Success(orderWithTracking("1Z999"))
-      createFulfillmentEventResult = Success(ShopifyFulfillmentEventId(7777L))
+      createFulfillmentEventResult = Success(ShopifyFulfillmentEventRef(7777L))
     }
 
     val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(trackingNumber = "1Z999", message = "Left the sorting center"))
 
-    assert(result == Success(ShopifyFulfillmentEventId(7777L)))
+    assert(result == Success(ShopifyFulfillmentEventRef(7777L)))
     val event = shopify.createFulfillmentEventCalls.single()
     assert(event.fulfillmentGid == "gid://shopify/Fulfillment/5000")
     assert(event.status == FulfillmentEventStatus.IN_TRANSIT)
@@ -136,12 +136,12 @@ class SyncShopifyTrackingEventTest {
   fun `syncShopifyTrackingEvent matches a tracking number that differs only in surrounding whitespace`() = runBlocking {
     val shopify = FakeShopifyGraphqlService().apply {
       orderForDssResult = Success(orderWithTracking("1Z999 "))
-      createFulfillmentEventResult = Success(ShopifyFulfillmentEventId(7777L))
+      createFulfillmentEventResult = Success(ShopifyFulfillmentEventRef(7777L))
     }
 
     val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(trackingNumber = " 1Z999"))
 
-    assert(result == Success(ShopifyFulfillmentEventId(7777L)))
+    assert(result == Success(ShopifyFulfillmentEventRef(7777L)))
   }
 
   // ---------- an event Shopify already has ----------
@@ -153,7 +153,7 @@ class SyncShopifyTrackingEventTest {
 
     val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00Z"))
 
-    assert(result == Success(ShopifyFulfillmentEventId(7001L)))
+    assert(result == Success(ShopifyFulfillmentEventRef(7001L)))
     assert(shopify.createFulfillmentEventCalls.isEmpty())
   }
 
@@ -172,7 +172,7 @@ class SyncShopifyTrackingEventTest {
 
     val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00Z"))
 
-    assert(result == Success(ShopifyFulfillmentEventId(7777L)))
+    assert(result == Success(ShopifyFulfillmentEventRef(7777L)))
     assert(shopify.createFulfillmentEventCalls.size == 1)
   }
 
@@ -182,7 +182,7 @@ class SyncShopifyTrackingEventTest {
 
     val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(status = "in_transit", happenedAt = "2026-04-02T08:30:00Z"))
 
-    assert(result == Success(ShopifyFulfillmentEventId(7777L)))
+    assert(result == Success(ShopifyFulfillmentEventRef(7777L)))
     assert(shopify.createFulfillmentEventCalls.size == 1)
   }
 
@@ -193,7 +193,7 @@ class SyncShopifyTrackingEventTest {
 
     val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T10:30:00+02:00"))
 
-    assert(result == Success(ShopifyFulfillmentEventId(7001L)))
+    assert(result == Success(ShopifyFulfillmentEventRef(7001L)))
     assert(shopify.createFulfillmentEventCalls.isEmpty())
   }
 
@@ -203,7 +203,7 @@ class SyncShopifyTrackingEventTest {
 
     val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00.734Z"))
 
-    assert(result == Success(ShopifyFulfillmentEventId(7001L)))
+    assert(result == Success(ShopifyFulfillmentEventRef(7001L)))
     assert(shopify.createFulfillmentEventCalls.isEmpty())
   }
 
@@ -214,7 +214,7 @@ class SyncShopifyTrackingEventTest {
 
     val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00Z"))
 
-    assert(result == Success(ShopifyFulfillmentEventId(7001L)))
+    assert(result == Success(ShopifyFulfillmentEventRef(7001L)))
     assert(shopify.createFulfillmentEventCalls.isEmpty())
   }
 
@@ -228,7 +228,7 @@ class SyncShopifyTrackingEventTest {
 
     val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00.999Z"))
 
-    assert(result == Success(ShopifyFulfillmentEventId(7777L)))
+    assert(result == Success(ShopifyFulfillmentEventRef(7777L)))
     assert(shopify.createFulfillmentEventCalls.single().happenedAt == "2026-04-02T08:30:00Z")
   }
 
@@ -242,7 +242,7 @@ class SyncShopifyTrackingEventTest {
 
     val result = syncShopifyTrackingEvent(shopify, trackingUpdateRequest(happenedAt = "2026-04-02T08:30:00Z"))
 
-    assert(result == Success(ShopifyFulfillmentEventId(7002L)))
+    assert(result == Success(ShopifyFulfillmentEventRef(7002L)))
   }
 
   /** What keeps the duplicates countable in Logflare. */
@@ -254,7 +254,7 @@ class SyncShopifyTrackingEventTest {
     val lines = capturingLogs { runBlocking { syncShopifyTrackingEvent(shopify, trackingUpdateRequest()) } }
 
     val line = lines.single { "Tracking event already on fulfillment" in it }
-    assert(line.startsWith("INFO Tracking event already on fulfillment fulfillmentId=5000 eventId=7001 status=IN_TRANSIT"))
+    assert(line.startsWith("INFO Tracking event already on fulfillment fulfillmentRef=5000 eventRef=7001 status=IN_TRANSIT"))
   }
 
   /** Creating the event anyway would bring the duplicate back; failing lets the monolith retry the job. */
@@ -287,11 +287,11 @@ class SyncShopifyTrackingEventTest {
     FakeShopifyGraphqlService().apply {
       orderForDssResult = Success(orderWithTracking("1Z999"))
       fulfillmentEventsResult = Success(events.toList())
-      createFulfillmentEventResult = Success(ShopifyFulfillmentEventId(7777L))
+      createFulfillmentEventResult = Success(ShopifyFulfillmentEventRef(7777L))
     }
 
   private fun existingEvent(id: Long, status: FulfillmentEventStatus, happenedAt: String) =
-    ShopifyFulfillmentEvent(ShopifyFulfillmentEventId(id), status, Instant.parse(happenedAt))
+    ShopifyFulfillmentEvent(ShopifyFulfillmentEventRef(id), status, Instant.parse(happenedAt))
 
   private fun orderWithTracking(trackingNumber: String) =
     orderWithFulfillment(id = 5000L, trackingNumbers = listOf(trackingNumber))

@@ -14,6 +14,11 @@ import dropnext.dss.testutil.helper.srcFiles
 import dropnext.dss.testutil.helper.srcScope
 import dropnext.dss.testutil.helper.staleAllowListEntries
 import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Test
 
 
@@ -24,6 +29,11 @@ import org.junit.jupiter.api.Test
  * A rule reads the parsed declarations (`srcScope`) wherever Konsist models what it is about.
  * Konsist does not model call sites, so the few rules about a call read the code as text,
  * with the comments blanked: a comment explaining why a file avoids a construct is not the construct.
+ *
+ * Two rules hold the naming of ids (an `Id` is minted by DropNext, a `Ref` by another system, see "Naming" in
+ * `CLAUDE.md`):
+ *   - a value class named for Shopify names its identifier a `Ref`, never an `Id`;
+ *   - every key of the contract's copy that ends in `_id` or `_ids` is one of DropNext's ids.
  */
 class ArchitectureTest {
 
@@ -186,6 +196,8 @@ class ArchitectureTest {
     "/dropnext/dss/lib/json/", // Where `AppJson`, `MonolithJson` and `ContractJson` are built.
     // Encodes plain `JsonObject` trees, where no setting applies, and may not depend on `lib/json`.
     "/dropnext/dss/lib/logflare/",
+    // Only parses a tree with the default, strict instance, and `boot/config` may not depend on `lib/json`.
+    "/dropnext/dss/boot/config/layerSecretsJson.kt",
   )
 
   @Test
@@ -203,7 +215,7 @@ class ArchitectureTest {
 
   /**
    * `call.respond(body)` encodes with `AppJson`, which drops a `null`.
-   * The contract marks fields such as `barcode` required *and* nullable,
+   * The contract marks fields such as `sku` required *and* nullable,
    * so on the monolith's side a dropped key is a missing field and fails the decode.
    */
   private val contractRespondingFiles = listOf(
@@ -380,6 +392,79 @@ class ArchitectureTest {
       offenders,
       "Annotate a multi-word property with @SerialName(\"snake_case_name\").",
     )
+  }
+
+  /** The id-naming rules' fixtures run before the rules, so a matcher that broke cannot pass silently. */
+  @Test
+  fun `the id-naming rules recognize their own examples`() {
+    val names = listOf("ShopifyThingId", "ShopifyThingRef", "ShopifyAdminToken", "ShopifyThingIds", "StoreId")
+    assert(shopifyIdValueClassNames(names) == listOf("ShopifyThingId", "ShopifyThingIds"))
+
+    val document = """
+      {"paths": {"/x": {"get": {"parameters": [{"name": "shopify_thing_id", "in": "query"}]}}},
+       "components": {"schemas": {"Body": {"properties":
+         {"store_id": {}, "trace_id": {}, "shopify_thing_ref": {}, "shopify_other_ids": {}, "id": {}, "paid": {}}}}}}
+    """
+    assert(foreignIdKeysOf(document) == listOf("id", "shopify_other_ids", "shopify_thing_id"))
+  }
+
+  /**
+   * A reader cannot tell which ids a key of ours may hold by looking at a `Long`: the type says it. Shopify's ids are
+   * `Ref`s, so `ShopifyOrderId` would read as an id DropNext minted. The secrets (`ShopifyAdminToken`) are no ids.
+   */
+  @Test
+  fun `a value class named for Shopify names its identifier a Ref`() {
+    val valueClassNames = srcScope.classes().filter { it.hasValueModifier }.map { it.name }
+    assert("ShopifyOrderRef" in valueClassNames) // The scope sees the value classes at all.
+    assertNoOffenders(
+      "these value classes are named for Shopify but end in Id",
+      shopifyIdValueClassNames(valueClassNames),
+      "Shopify minted the value: rename the class to …Ref, and the names that hold it with it.",
+    )
+  }
+
+  /**
+   * The monolith's document checks its own keys; this checks the copy the DSS compiles against, so a key that names a
+   * Shopify id `…_id` fails here as well: in the DSS every id but the monolith's own is Shopify's.
+   * A bare `id` fails too: it does not say whose it is, and a webhook subscription's Shopify gid went out as one.
+   */
+  @Test
+  fun `every _id key of the contract's copy is one of DropNext's ids`() {
+    val document = File(projectRoot, "src/resources/monolith-dss-openapi.json").readText()
+    assert("shopify_order_ref" in document) // The document read is the contract.
+    assertNoOffenders(
+      "these keys of monolith-dss-openapi.json are a bare id, or end in _id without being DropNext's ids",
+      foreignIdKeysOf(document),
+      "A Shopify id is a _ref, on both sides of the contract; a new id of DropNext's goes on dropNextIdKeys.",
+    )
+  }
+
+  private val shopifyIdName = Regex("""^Shopify\w*Ids?$""")
+
+  private fun shopifyIdValueClassNames(names: List<String>): List<String> = names.filter(shopifyIdName::matches).sorted()
+
+  /** The keys of the contract that are DropNext's ids: the monolith's store, and the trace of a unit of work. */
+  private val dropNextIdKeys = setOf("store_id", "trace_id")
+
+  /**
+   * The property keys and parameter names of an OpenAPI [document] that are a bare `id`/`ids`, or end in `_id`/`_ids`
+   * and are not DropNext's.
+   */
+  private fun foreignIdKeysOf(document: String): List<String> {
+    val keys = mutableSetOf<String>()
+    fun walk(element: JsonElement) {
+      when (element) {
+        is JsonObject -> {
+          (element["properties"] as? JsonObject)?.keys?.let(keys::addAll)
+          if ("in" in element) (element["name"] as? JsonPrimitive)?.content?.let(keys::add)
+          element.values.forEach(::walk)
+        }
+        is JsonArray -> element.forEach(::walk)
+        else -> Unit
+      }
+    }
+    walk(Json.parseToJsonElement(document))
+    return keys.filter { Regex("""(^|_)ids?$""").containsMatchIn(it) && it !in dropNextIdKeys }.sorted()
   }
 
   /** Mirrors `ij_kotlin_packages_to_use_import_on_demand` in `.editorconfig`. */

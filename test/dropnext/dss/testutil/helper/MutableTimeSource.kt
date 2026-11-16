@@ -7,7 +7,7 @@ import kotlin.time.TimeSource
 
 /**
  * A [TimeSource] the test moves by hand, for the elapsed time a delivery report prints. Against the real clock a test
- * can only assert that `took_ms=` is there at all, which passes whatever the number is — including a zero the handler
+ * can only assert that `tookMs=` is there at all, which passes whatever the number is — including a zero the handler
  * never measured.
  *
  * Written out rather than taken from `kotlin.time.TestTimeSource`, which is an opt-in experimental API: with

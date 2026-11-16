@@ -23,5 +23,5 @@ fun List<String>.toRequestValidation(): RequestValidation =
   if (isEmpty()) RequestValidation.Valid else RequestValidation.Invalid(this)
 
 /** Shared by every request that names a Shopify order: its ids are positive. */
-internal fun validateShopifyOrderId(shopifyOrderId: Long): List<String> =
-  if (shopifyOrderId <= 0L) listOf("invalid shopify_order_id: must be positive") else emptyList()
+internal fun validateShopifyOrderRef(shopifyOrderRef: Long): List<String> =
+  if (shopifyOrderRef <= 0L) listOf("invalid shopify_order_ref: must be positive") else emptyList()

@@ -15,7 +15,7 @@ import java.io.IOException
 
 
 /** The `X-Shopify-Webhook-Id` of the delivery the service sends itself: fixed, so it never reads as a redelivery of a shop's webhook. */
-const val WARM_UP_WEBHOOK_ID = "warm-up"
+const val WARM_UP_WEBHOOK_REF = "warm-up"
 
 /**
  * [WarmUpLoopbackService] over the shared client, to `http://127.0.0.1:<port>`: plain HTTP on the port the server
@@ -39,7 +39,7 @@ class HttpWarmUpLoopbackService(
       httpClient.post("$origin${Paths.webhooksShopify}") {
         header("X-Shopify-Topic", "orders/updated")
         header("X-Shopify-Shop-Domain", shop.normalizedShopifyHost)
-        header("X-Shopify-Webhook-Id", WARM_UP_WEBHOOK_ID)
+        header("X-Shopify-Webhook-Id", WARM_UP_WEBHOOK_REF)
         header("X-Shopify-Hmac-Sha256", hmacVerifier.signWebhook(body))
         header(TRACE_ID_HEADER, traceId)
         setBody(ByteArrayContent(body, ContentType.Application.Json))

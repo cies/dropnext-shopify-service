@@ -15,10 +15,10 @@ fun validateFetchProductsRequest(request: FetchProductsRequest): RequestValidati
   val errors = mutableListOf<String>()
   if (request.shopifySubdomain.isBlank()) errors += "shopify_subdomain is required"
   // A caller with nothing to fetch should not call; an empty batch is a bug on its side, not an empty answer.
-  if (request.shopifyProductIds.isEmpty()) errors += "shopify_product_ids is required"
-  if (request.shopifyProductIds.size > MAX_PRODUCTS_PER_FETCH) {
-    errors += "shopify_product_ids holds more than $MAX_PRODUCTS_PER_FETCH ids"
+  if (request.shopifyProductRefs.isEmpty()) errors += "shopify_product_refs is required"
+  if (request.shopifyProductRefs.size > MAX_PRODUCTS_PER_FETCH) {
+    errors += "shopify_product_refs holds more than $MAX_PRODUCTS_PER_FETCH ids"
   }
-  if (request.shopifyProductIds.any { it <= 0L }) errors += "invalid shopify_product_ids: every id must be positive"
+  if (request.shopifyProductRefs.any { it <= 0L }) errors += "invalid shopify_product_refs: every id must be positive"
   return errors.toRequestValidation()
 }

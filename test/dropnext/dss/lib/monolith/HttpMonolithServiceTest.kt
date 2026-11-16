@@ -7,12 +7,14 @@ import dropnext.dss.contract.ProductVariantItem
 import dropnext.dss.contract.ShopifyAccessProblemKind
 import dropnext.dss.contract.ShopifyAccessProblemRequest
 import dropnext.dss.contract.ShopifyAccessProblemResponse
+import dropnext.dss.contract.StoreUninstallRequest
+import dropnext.dss.contract.StoreUninstallResponse
 import dropnext.dss.contract.UpdateStoreApiKeyRequest
 import dropnext.dss.contract.UpsertProductVariantsRequest
 import dropnext.dss.domain.DssToMonolithApiKey
 import dropnext.dss.domain.ShopifyAdminToken
-import dropnext.dss.domain.ShopifyProductId
-import dropnext.dss.domain.ShopifyShopId
+import dropnext.dss.domain.ShopifyProductRef
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.domain.StoreId
 import dropnext.dss.lib.json.MonolithJson
 import dropnext.dss.lib.ktor.createMonolithHttpClient
@@ -70,7 +72,7 @@ class HttpMonolithServiceTest {
 
   @Test
   fun `postCreateOrder answers Created on 200`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"shopify_order_id":1001}""")
+    server.enqueue(HttpStatusCode.OK, """{"shopify_order_ref":1001}""")
     val req = orderToCreateShopifyOrderRequest("acme", minimalOrder())
     val result = service(httpClient, baseUrl).postCreateOrder(req)
     assert(result == Success(CreateOrderOutcome.Created))
@@ -128,6 +130,46 @@ class HttpMonolithServiceTest {
         baseClient.close()
       }
     }
+  }
+
+  // ---------- postStoreUninstall ----------
+
+  private val uninstall = StoreUninstallRequest(
+    shopifySubdomain = "acme",
+    uninstalledAt = "2026-11-13T09:30:00Z",
+    shopifyWebhookRef = "wh-uninstall",
+    shopifyShopRef = 548380009L,
+  )
+
+  @Test
+  fun `postStoreUninstall sends the uninstall as the contract's JSON and decodes the answer`() = withMonolith { server, httpClient, baseUrl ->
+    server.enqueue(HttpStatusCode.OK, """{"store_id":42,"disconnected":true}""")
+    val result = service(httpClient, baseUrl).postStoreUninstall(uninstall)
+    assert(result == Success(StoreUninstallResponse(storeId = 42L, disconnected = true)))
+    val recorded = server.requests.single()
+    assert(recorded.method == "POST")
+    assert(recorded.path == "/stores/uninstalls")
+    val body = MonolithJson.parseToJsonElement(recorded.body).jsonObject
+    assert(body["shopify_subdomain"]!!.jsonPrimitive.content == "acme")
+    assert(body["shopify_shop_ref"]!!.jsonPrimitive.content == "548380009")
+    assert(body["uninstalled_at"]!!.jsonPrimitive.content == "2026-11-13T09:30:00Z")
+    assert(body["shopify_webhook_ref"]!!.jsonPrimitive.content == "wh-uninstall")
+  }
+
+  /** A shop the monolith does not know is done too: no store, nothing disconnected. */
+  @Test
+  fun `postStoreUninstall decodes the answer for a shop the monolith does not know`() = withMonolith { server, httpClient, baseUrl ->
+    server.enqueue(HttpStatusCode.OK, """{"store_id":null,"disconnected":false}""")
+    val result = service(httpClient, baseUrl).postStoreUninstall(uninstall.copy(shopifyShopRef = null))
+    assert(result == Success(StoreUninstallResponse(storeId = null, disconnected = false)))
+  }
+
+  @Test
+  fun `postStoreUninstall on 409 is Rejected with the monolith's message`() = withMonolith { server, httpClient, baseUrl ->
+    server.enqueue(HttpStatusCode.Conflict, """{"error":"The store of the subdomain holds another Shopify shop.","trace_id":"t-409"}""")
+    val rejected = rejectedOrNull(service(httpClient, baseUrl).postStoreUninstall(uninstall))
+    assert(rejected?.status == 409)
+    assert(rejected?.body?.monolithTraceId == "t-409")
   }
 
   // ---------- postShopifyAccessProblem ----------
@@ -193,7 +235,7 @@ class HttpMonolithServiceTest {
     server.enqueue(HttpStatusCode.OK, """{"store_id":42}""")
     val result =
       service(httpClient, baseUrl).putStoreApiKey(
-        UpdateStoreApiKeyRequest(shopifySubdomain = "acme", shopifyShopId = 99L, apiKey = "shpat_x"),
+        UpdateStoreApiKeyRequest(shopifySubdomain = "acme", shopifyShopRef = 99L, apiKey = "shpat_x"),
       )
     assert(result == Success(StoreId(42L)))
     val recorded = server.requests.single()
@@ -209,7 +251,7 @@ class HttpMonolithServiceTest {
     server.enqueue(HttpStatusCode.OK, """{"store_id":42}""")
     val withGrant = UpdateStoreApiKeyRequest(
       shopifySubdomain = "acme",
-      shopifyShopId = 99L,
+      shopifyShopRef = 99L,
       apiKey = "shpat_x",
       grantedAccessScopes = listOf("read_products"),
       missingAccessScopes = listOf("write_fulfillments"),
@@ -269,9 +311,9 @@ class HttpMonolithServiceTest {
 
   @Test
   fun `getStore on 200 deserializes the StoreResponse`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_id":99,"api_key":"shpat_x"}""")
+    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_ref":99,"api_key":"shpat_x"}""")
     val result = service(httpClient, baseUrl).getStore("acme")
-    assert(result == Success(MonolithStore(StoreId(1L), ShopifyShopId(99L), ShopifyAdminToken("shpat_x"))))
+    assert(result == Success(MonolithStore(StoreId(1L), ShopifyShopRef(99L), ShopifyAdminToken("shpat_x"))))
     val recorded = server.requests.single()
     assert(recorded.method == "GET")
     assert(recorded.path == "/stores")
@@ -280,8 +322,8 @@ class HttpMonolithServiceTest {
 
   @Test
   fun `getStore on 200 without a token answers a store without one`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_id":99,"api_key":null}""")
-    assert(service(httpClient, baseUrl).getStore("acme") == Success(MonolithStore(StoreId(1L), ShopifyShopId(99L), null)))
+    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_ref":99,"api_key":null}""")
+    assert(service(httpClient, baseUrl).getStore("acme") == Success(MonolithStore(StoreId(1L), ShopifyShopRef(99L), null)))
   }
 
   @Test
@@ -323,12 +365,12 @@ class HttpMonolithServiceTest {
   fun `deleteProductVariants on 200 answers the deleted count`() = withMonolith { server, httpClient, baseUrl ->
     server.enqueue(HttpStatusCode.OK, """{"deleted":2}""")
     val result =
-      service(httpClient, baseUrl).deleteProductVariants("acme", ShopifyProductId(8000000001L))
+      service(httpClient, baseUrl).deleteProductVariants("acme", ShopifyProductRef(8000000001L))
     assert(result == Success(2))
     val recorded = server.requests.single()
     assert(recorded.method == "DELETE")
     assert(recorded.path == "/product-variants")
-    assert(recorded.query == mapOf("shopify_subdomain" to listOf("acme"), "product_id" to listOf("8000000001")))
+    assert(recorded.query == mapOf("shopify_subdomain" to listOf("acme"), "shopify_product_ref" to listOf("8000000001")))
     // A body on a `DELETE` has no defined meaning, and an intermediary may drop it or refuse the request.
     assert(recorded.body == "")
     assert(recorded.contentType() == null)
@@ -337,7 +379,7 @@ class HttpMonolithServiceTest {
   @Test
   fun `deleteProductVariants on 500 is Rejected`() = withMonolith { server, httpClient, baseUrl ->
     server.enqueue(HttpStatusCode.InternalServerError, """{"error":"nope"}""")
-    val result = service(httpClient, baseUrl).deleteProductVariants("acme", ShopifyProductId(1L))
+    val result = service(httpClient, baseUrl).deleteProductVariants("acme", ShopifyProductRef(1L))
     assert(rejectedOrNull(result)?.status == 500)
   }
 
@@ -350,29 +392,28 @@ class HttpMonolithServiceTest {
    */
   @Test
   fun `postCreateOrder sends the order as the contract's snake_case JSON with explicit nulls`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"shopify_order_id":1001}""")
+    server.enqueue(HttpStatusCode.OK, """{"shopify_order_ref":1001}""")
     service(httpClient, baseUrl).postCreateOrder(orderToCreateShopifyOrderRequest("acme", minimalOrder()))
 
     val sent = MonolithJson.parseToJsonElement(server.requests.single().body).jsonObject
     assert(
       sent.keys == setOf(
-        "shopify_subdomain", "shopify_order_id", "name", "fulfillment_status",
+        "shopify_subdomain", "shopify_order_ref", "name",
         "created_at", "shipping_address", "line_items", "total_as_string", "currency", "email",
       ),
     )
-    assert(sent["shopify_order_id"]?.jsonPrimitive?.long == 1001L)
-    assert(sent["fulfillment_status"] == JsonNull)
+    assert(sent["shopify_order_ref"]?.jsonPrimitive?.long == 1001L)
     assert(sent["email"] == JsonNull)
     assert(sent["total_as_string"]?.jsonPrimitive?.content == "39.98")
     val line = sent["line_items"]!!.jsonArray.single().jsonObject
     assert(
       line.keys == setOf(
-        "shopify_line_item_id", "product_variant_id", "quantity",
+        "shopify_line_item_ref", "shopify_variant_ref", "quantity",
         "snapshot_of_variant_title", "snapshot_of_product_title", "snapshot_of_price_as_string",
-        "shopify_product_id",
+        "shopify_product_ref",
       ),
     )
-    assert(line["shopify_product_id"]?.jsonPrimitive?.content == "501")
+    assert(line["shopify_product_ref"]?.jsonPrimitive?.content == "501")
     assert(line["snapshot_of_price_as_string"]?.jsonPrimitive?.content == "19.99")
     val address = sent["shipping_address"]!!.jsonObject
     assert(address["first_name"] == JsonNull)
@@ -395,10 +436,10 @@ class HttpMonolithServiceTest {
     val variant = sent["product_variants"]!!.jsonArray.single().jsonObject
     assert(
       variant.keys == setOf(
-        "product_variant_id", "product_id", "product_title", "product_description", "product_description_html",
-        "product_vendor", "product_type", "product_tags", "product_handle", "product_status", "product_images",
-        "product_published_at", "product_created_at", "product_updated_at", "title", "sku", "barcode",
-        "price_as_string", "price_currency", "selected_options", "image_url",
+        "shopify_variant_ref", "shopify_product_ref", "product_title", "product_description", "product_vendor",
+        "product_type", "product_tags", "product_status", "product_images", "product_published_at",
+        "product_created_at", "product_updated_at", "title", "sku", "price_as_string", "price_currency",
+        "selected_options", "image_url",
       ),
     )
     assert(variant["product_status"]?.jsonPrimitive?.content == "active")
@@ -438,14 +479,14 @@ class HttpMonolithServiceTest {
 
   @Test
   fun `apiPathPrefix is inserted between baseUrl and path`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_id":99,"api_key":null}""")
+    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_ref":99,"api_key":null}""")
     service(httpClient, baseUrl, apiPrefix = "api/v1").getStore("acme")
     assert(server.requests.single().path == "/api/v1/stores")
   }
 
   @Test
   fun `apiPathPrefix with surrounding slashes is normalized`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_id":99,"api_key":null}""")
+    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_ref":99,"api_key":null}""")
     service(httpClient, baseUrl, apiPrefix = "/api/v1/").getStore("acme")
     assert(server.requests.single().path == "/api/v1/stores")
   }
@@ -454,16 +495,16 @@ class HttpMonolithServiceTest {
   @Test
   fun `every request carries the key as a bearer token`() = withMonolith { server, httpClient, baseUrl ->
     val monolith = service(httpClient, baseUrl)
-    server.enqueue(HttpStatusCode.OK, """{"shopify_order_id":1001}""")
+    server.enqueue(HttpStatusCode.OK, """{"shopify_order_ref":1001}""")
     monolith.postCreateOrder(orderToCreateShopifyOrderRequest("acme", minimalOrder()))
     server.enqueue(HttpStatusCode.OK, """{"store_id":42}""")
     monolith.putStoreApiKey(UpdateStoreApiKeyRequest("acme", 99L, "shpat_x"))
-    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_id":99,"api_key":null}""")
+    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_ref":99,"api_key":null}""")
     monolith.getStore("acme")
     server.enqueue(HttpStatusCode.OK, """{"upserted":1,"deleted":0}""")
     monolith.upsertProductVariants(UpsertProductVariantsRequest("acme", listOf(sampleVariantItem())))
     server.enqueue(HttpStatusCode.OK, """{"deleted":1}""")
-    monolith.deleteProductVariants("acme", ShopifyProductId(1L))
+    monolith.deleteProductVariants("acme", ShopifyProductRef(1L))
     server.enqueue(HttpStatusCode.OK, """{"store_id":42,"first_report":true}""")
     monolith.postShopifyAccessProblem(accessProblem)
     assert(server.requests.size == 6)
@@ -477,14 +518,14 @@ class HttpMonolithServiceTest {
    */
   @Test
   fun `the current trace id is forwarded as X-Trace-Id`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_id":99,"api_key":null}""")
+    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_ref":99,"api_key":null}""")
     withProductionClient(httpClient, baseUrl) { service -> withCallId("trace-42") { service.getStore("acme") } }
     assert(server.requests.single().headers["X-Trace-Id"] == listOf("trace-42"))
   }
 
   @Test
   fun `no X-Trace-Id is sent outside a request`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_id":99,"api_key":null}""")
+    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_ref":99,"api_key":null}""")
     withProductionClient(httpClient, baseUrl) { service -> service.getStore("acme") }
     assert(server.requests.single().headers["X-Trace-Id"] == null)
   }
@@ -504,15 +545,13 @@ class HttpMonolithServiceTest {
 
   private fun sampleVariantItem(): ProductVariantItem =
     ProductVariantItem(
-      productVariantId = 1L,
-      productId = 10L,
+      shopifyVariantRef = 1L,
+      shopifyProductRef = 10L,
       productTitle = "T-Shirt",
       productDescription = "",
-      productDescriptionHtml = "",
       productVendor = "",
       productType = "",
       productTags = emptyList(),
-      productHandle = "t-shirt",
       productStatus = ProductStatus.ACTIVE,
       productImages = emptyList(),
       productPublishedAt = null,
@@ -520,7 +559,6 @@ class HttpMonolithServiceTest {
       productUpdatedAt = "2026-04-01T00:00:00Z",
       title = "Default",
       sku = null,
-      barcode = null,
       priceAsString = "19.95",
       priceCurrency = "USD",
       selectedOptions = emptyList(),

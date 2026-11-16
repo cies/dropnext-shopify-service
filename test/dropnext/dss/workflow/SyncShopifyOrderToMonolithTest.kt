@@ -32,7 +32,7 @@ class SyncShopifyOrderToMonolithTest {
     assert(
       line.startsWith(
         "INFO Monolith create order accepted (order already existed — duplicate webhook) " +
-          "topic=orders/create shopifyOrderId=1001 lines=1 {",
+          "topic=orders/create shopifyOrderRef=1001 lines=1 {",
       ),
     )
   }
@@ -52,7 +52,7 @@ class SyncShopifyOrderToMonolithTest {
       )
     }
     assert(result == WebhookMirrorOutcome.Mirrored)
-    assert(monolith.createOrderCalls.single().shopifyOrderId == 1001L)
+    assert(monolith.createOrderCalls.single().shopifyOrderRef == 1001L)
     assert(monolith.createOrderCalls.single().shopifySubdomain == "acme")
     assert(shopify.orderForDssCalls.single() == "gid://shopify/Order/1001")
   }
@@ -65,7 +65,7 @@ class SyncShopifyOrderToMonolithTest {
     val result = runBlocking {
       syncShopifyOrderToMonolith(shopify = shopify, monolith = monolith, orderGid = "gid://shopify/Order/", webhookTopic = "orders/create")
     }
-    assert(result == WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_RESOURCE_ID))
+    assert(result == WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_RESOURCE_REF))
     assert(shopify.orderForDssCalls.isEmpty())
     assert(monolith.createOrderCalls.isEmpty())
   }
@@ -104,7 +104,7 @@ class SyncShopifyOrderToMonolithTest {
     val shopify = FakeShopifyGraphqlService().apply { orderForDssResult = Success(orderWithoutFulfillmentOrders()) }
     val result = runBlocking { syncShopifyOrderToMonolith(shopify, monolith, "gid://shopify/Order/1001", "orders/create") }
     assert(result == WebhookMirrorOutcome.Mirrored)
-    assert(monolith.createOrderCalls.single().lineItems.single().productVariantId == 101L)
+    assert(monolith.createOrderCalls.single().lineItems.single().shopifyVariantRef == 101L)
   }
 
   @Test
@@ -149,8 +149,8 @@ class SyncShopifyOrderToMonolithTest {
     val line = lines.single { "Monolith postCreateOrder failed" in it }
     assert(
       line.startsWith(
-        "ERROR Monolith postCreateOrder failed: status=500 monolith_trace_id=monolith-trace-7 code=InternalError " +
-          "message=order refused topic=orders/create shopifyOrderId=1001 lines=1 fulfillmentStatus=null {",
+        "ERROR Monolith postCreateOrder failed: status=500 monolithTraceId=monolith-trace-7 code=InternalError " +
+          "message=order refused topic=orders/create shopifyOrderRef=1001 lines=1 {",
       ),
     )
   }
@@ -182,13 +182,13 @@ class SyncShopifyOrderToMonolithTest {
     val variant = checkNotNull(mapped.variant)
     val tip = mapped.copy(id = "gid://shopify/LineItem/202", variant = null)
     val unknownVariant = mapped.copy(id = "gid://shopify/LineItem/203", variant = variant.copy(legacyResourceId = "999"))
-    val unreadableVariantId =
+    val unreadableVariantRef =
       mapped.copy(id = "gid://shopify/LineItem/204", variant = variant.copy(legacyResourceId = "not-a-number"))
-    val unreadableLineId = mapped.copy(id = "gid://shopify/LineItem/")
+    val unreadableLineRef = mapped.copy(id = "gid://shopify/LineItem/")
     val order = minimalOrder().copy(
       lineItems = LineItemConnection(
         pageInfo = COMPLETE_PAGE,
-        edges = listOf(mapped, tip, unknownVariant, unreadableVariantId, unreadableLineId).map { LineItemEdge(node = it) },
+        edges = listOf(mapped, tip, unknownVariant, unreadableVariantRef, unreadableLineRef).map { LineItemEdge(node = it) },
       ),
     )
     val shopify = FakeShopifyGraphqlService().apply { orderForDssResult = Success(order) }
@@ -200,12 +200,12 @@ class SyncShopifyOrderToMonolithTest {
 
     assert(
       lines.filter { "omitted line item" in it }.map { it.substringBefore(" {") } == listOf(
-        "INFO Webhook orders/create: omitted line item gid://shopify/LineItem/202 reason=no_variant shopifyOrderId=1001",
-        "WARN Webhook orders/create: omitted line item gid://shopify/LineItem/204 reason=unparseable_variant_id shopifyOrderId=1001",
-        "WARN Webhook orders/create: omitted line item gid://shopify/LineItem/ reason=unparseable_line_item_id shopifyOrderId=1001",
+        "INFO Webhook orders/create: omitted line item gid://shopify/LineItem/202 reason=no_variant shopifyOrderRef=1001",
+        "WARN Webhook orders/create: omitted line item gid://shopify/LineItem/204 reason=unparseable_variant_ref shopifyOrderRef=1001",
+        "WARN Webhook orders/create: omitted line item gid://shopify/LineItem/ reason=unparseable_line_item_ref shopifyOrderRef=1001",
       ),
     )
     // The order went out with both readable variant-backed lines, the one on no fulfillment order included.
-    assert(monolith.createOrderCalls.single().lineItems.map { it.productVariantId } == listOf(101L, 999L))
+    assert(monolith.createOrderCalls.single().lineItems.map { it.shopifyVariantRef } == listOf(101L, 999L))
   }
 }

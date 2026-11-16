@@ -15,7 +15,8 @@ Referenced from `CLAUDE.md` ("Where the subsystems are described").
 1. Shopify POSTs to `/webhooks/shopify` (`shopifyWebhookRoutes` → `ShopifyWebhookHandlers.handleShopifyWebhook`).
 2. The raw body is verified against `X-Shopify-Hmac-Sha256` with the app secret
    (`ShopifyHmacVerifierService.verifyWebhook`, constant-time compare); a mismatch is a `401`.
-3. The shop comes from `X-Shopify-Shop-Domain` (or the body) and `ShopifyGraphqlServiceFactory.forShop` resolves its
+3. The shop comes from `X-Shopify-Shop-Domain` (or the body; for `app/uninstalled` from the signed body's
+   `myshopify_domain` alone, as the HMAC does not cover the header) and `ShopifyGraphqlServiceFactory.forShop` resolves its
    Admin token. No token (`ShopLookup.Missing`) → answered `200`, with the delivery's summary line at error level, so
    Shopify does not keep retrying a delivery we cannot act on. A token the monolith could not be asked for (`ShopLookup.Unavailable`: the
    cache is empty after a restart and the monolith does not answer) → `502`, because the shop may well have one and a
@@ -33,13 +34,30 @@ Referenced from `CLAUDE.md` ("Where the subsystems are described").
    - `orders/create`: `syncShopifyOrderToMonolith` — `orderForDss`, `mapOrderForMonolith` (keyed by the id the webhook's gid carries;
      each line carries its product's id, so the monolith can hold a line for a variant it has not mirrored yet),
      `postCreateOrder` (a `409` from the monolith is `CreateOrderOutcome.AlreadyExisted`, a success).
+   - `app/uninstalled`: `forwardAppUninstallToMonolith` confirms the uninstall with Shopify, then tells the monolith
+     (`postStoreUninstall`), which disconnects the store. The HMAC signs the body alone, and every uninstall of a shop
+     has the same body (and so the same signature), while `X-Shopify-Triggered-At` and `X-Shopify-Webhook-Id` are
+     unsigned: a captured delivery re-sent with fresh headers would disconnect a store installed again since. So
+     `ShopTokenStore.forgetAll` drops every token of the shop first, the factory then resolves the shop's current token
+     from the monolith, and `shopIdentity()` probes Shopify with it. Only Shopify refusing it
+     (`ShopifyError.TokenRejected`) or a monolith that holds no token lets the uninstall through. A token Shopify accepts
+     is a stale or replayed delivery: skipped (`uninstall_not_confirmed`, a `200`, the summary line at warn), nothing
+     forwarded. A token the monolith could not be asked for, or a probe that fails otherwise, is answered like any
+     other mirror's failure (below). Once forwarded, `Mirrored` on any `200` of the monolith, `MonolithFailed`
+     otherwise; the cache is emptied again when the forward returns, as a lookup that ran meanwhile may have cached the
+     dead token, and the summary line carries `disconnected=`. Subscribed with `id` and `myshopify_domain` only: the
+     payload is the shop, its owner's name, e-mail and phone included. The shop is the body's `myshopify_domain`, never
+     the header's: a body without one is skipped (`no_shop_domain`). A missing `X-Shopify-Triggered-At` is replaced by
+     the receipt time, with a warning. A missing `X-Shopify-Webhook-Id` is sent as `shopify_webhook_ref` `-`, as the
+     contract requires a value, with an error line: Shopify always sends one, so a human should look.
    - Anything else: logged and acknowledged. That includes `orders/updated`, which the service no longer subscribes to
      but a shop registered before may still deliver until its subscriptions are registered again, and Shopify's
      compliance topics, which are not subscribed (see `.claude/rules/oauth-install.md`).
 5. Every workflow answers a `WebhookMirrorOutcome`, and the handler chooses the status from it (`isTransient`): `200`
    when a redelivery could not go better (mirrored, nothing to mirror, no token, a token, a request or a query that is
-   refused, a scope the install does not ask for (`AccessDenied.needsDeploy`), an answer that no longer decodes), `502`
-   when Shopify or the monolith did not answer, throttled, answered a `5xx`, refused an access scope the grant lacks
+   refused, a monolith `4xx` other than a refused key, such as a `409` or a `400`, which the line and the body name as
+   `error=monolith_409`, a scope the install does not ask for (`AccessDenied.needsDeploy`), an answer that no longer
+   decodes), `502` when Shopify or the monolith did not answer, throttled, answered a `5xx`, refused an access scope the grant lacks
    (`ShopifyError.AccessDenied`: the redelivery window covers the merchant re-authorizing the app), the monolith refused
    our key with a `401` or `403` (a key rotation that has not reached both sides; the redelivery window covers the
    redeploy), or the work outlived `WEBHOOK_MIRROR_BUDGET` (four seconds, inside Shopify's five; a monolith write already
@@ -55,9 +73,9 @@ Referenced from `CLAUDE.md` ("Where the subsystems are described").
 6. Every verified delivery ends in one `WebhookDeliveryReport`: the `Webhook done …` summary line (info for a
    mirrored delivery and for a skip that is the normal shape of things, error for a skip that repeats until someone
    acts, such as a shop without a token, warn for a transient failure, error for a permanent one, for a missing
-   access scope, whose line adds `required_scopes=`, and for a monolith that refuses our key, `error=monolith_401` or
+   access scope, whose line adds `requiredScopes=`, and for a monolith that refuses our key, `error=monolith_401` or
    `error=monolith_403`) with the webhook
-   id, the delivery lag and a countable `reason=` or `error=` label, and the `200` body that says the same, which
+   ref, the delivery lag and a countable `reason=` or `error=` label, and the `200` body that says the same, which
    Shopify stores with the delivery in the Partner Dashboard. It is the one line a delivery leaves in the log, but
    for the report below.
 7. A mirror that ends in `ShopifyError.TokenRejected` or `ShopifyError.AccessDenied` is reported to the monolith

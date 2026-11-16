@@ -146,7 +146,7 @@ fun dssDependencies(
    * A test hands in a fixed one to assert what was printed or reported.
    */
   clock: Clock = Clock.systemUTC(),
-  /** What a delivery's `took_ms` is measured with. */
+  /** What a delivery's `tookMs` is measured with. */
   webhookTimeSource: TimeSource = TimeSource.Monotonic,
   /** How the monolith-facing reads wait for a shop's Shopify bucket; a test hands in one that records instead. */
   shopifyReadPause: suspend (Duration) -> Unit = { delay(it) },
@@ -185,6 +185,7 @@ fun dssDependencies(
   ),
   shopifyWebhookHandlers = ShopifyWebhookHandlers(
     shopifyGraphqlServiceFactory,
+    shopTokens,
     webhookMonolithService,
     shopifyHmacVerifierService,
     unknownProductStatusWarning,

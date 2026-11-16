@@ -3,12 +3,12 @@ package dropnext.dss.lib.shopify.graphql
 import dev.forkhandles.result4k.Result
 import dropnext.dss.domain.ProductCount
 import dropnext.dss.domain.ShopDomain
-import dropnext.dss.domain.ShopifyFulfillmentEventId
-import dropnext.dss.domain.ShopifyFulfillmentId
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyFulfillmentEventRef
+import dropnext.dss.domain.ShopifyFulfillmentRef
+import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.domain.ShopifyRateBudget
-import dropnext.dss.domain.ShopifyShopId
-import dropnext.dss.domain.ShopifyVariantId
+import dropnext.dss.domain.ShopifyShopRef
+import dropnext.dss.domain.ShopifyVariantRef
 import dropnext.dss.domain.WebhookSubscriptionStatus
 import dropnext.dss.domain.fulfillment.PackageContent
 import dropnext.dss.domain.isRequestedShopifyAccessScope
@@ -59,11 +59,11 @@ interface ShopifyGraphqlService {
   suspend fun productById(productGid: String, variantsAfter: String? = null): ShopifyResult<ShopProduct?>
 
   /**
-   * `GetProductVariantIdsPage` — one page of the shop's variants, each with its product. [after] is Shopify's own cursor, passed back as it came;
+   * `GetProductVariantRefsPage` — one page of the shop's variants, each with its product. [after] is Shopify's own cursor, passed back as it came;
    * `null` starts at the beginning. Single-shot on purpose — walking to the end is a workflow's job, because that
    * walk has to pace itself against the shop's rate budget and this layer runs one operation.
    */
-  suspend fun productVariantIdsPage(first: Int, after: String?): ShopifyResult<ShopifyCatalogPage>
+  suspend fun productVariantRefsPage(first: Int, after: String?): ShopifyResult<ShopifyCatalogPage>
 
   /** `GetOrderForDss` — the order snapshot the fulfillment workflows and the monolith order sync work from; [ShopifyError.NotFound] when Shopify has no such order. */
   suspend fun orderForDss(orderGid: String): ShopifyResult<Order>
@@ -97,7 +97,7 @@ interface ShopifyGraphqlService {
     lines: List<FulfillmentLine>,
     tracking: FulfillmentTracking,
     notifyCustomer: Boolean,
-  ): ShopifyResult<ShopifyFulfillmentId>
+  ): ShopifyResult<ShopifyFulfillmentRef>
 
   /** `FulfillmentEventCreate` — appends a tracking event to an existing fulfillment and answers the event's id. */
   suspend fun createFulfillmentEvent(
@@ -105,7 +105,7 @@ interface ShopifyGraphqlService {
     status: FulfillmentEventStatus,
     happenedAt: String,
     message: String?,
-  ): ShopifyResult<ShopifyFulfillmentEventId>
+  ): ShopifyResult<ShopifyFulfillmentEventRef>
 
   // ---------- webhook subscription primitives (composed by workflow/registerShopifyWebhooks) ----------
 
@@ -125,13 +125,13 @@ interface ShopifyGraphqlService {
    * whose value is `null`, so the operation declares `= null` as the variable's default, which is what Shopify then reads.
    */
   suspend fun updateWebhookSubscription(
-    subscriptionId: String,
+    subscriptionRef: String,
     callbackUrl: String,
     includeFields: List<String>?,
   ): ShopifyResult<WebhookSubscriptionStatus>
 
   /** `DeleteWebhookSubscription` — removes one subscription, so Shopify stops delivering its topic to its address. */
-  suspend fun deleteWebhookSubscription(subscriptionId: String): ShopifyResult<Unit>
+  suspend fun deleteWebhookSubscription(subscriptionRef: String): ShopifyResult<Unit>
 }
 
 /** What every [ShopifyGraphqlService] call returns. */
@@ -346,7 +346,7 @@ fun ShopifyError.throttledRetryAfter(floor: Double, lastKnownBudget: ShopifyRate
 
 /** The shop's canonical host and numeric id, as Shopify reports them. */
 data class ShopIdentityInfo(
-  val shopId: ShopifyShopId?,
+  val shopRef: ShopifyShopRef?,
   val domain: ShopDomain,
 )
 
@@ -383,21 +383,21 @@ data class ShopifyCatalogPage(
 
 /** One variant of the shop's catalog and the product it hangs under. */
 data class ShopifyCatalogEntry(
-  val productId: ShopifyProductId,
-  val productVariantId: ShopifyVariantId,
+  val productRef: ShopifyProductRef,
+  val productVariantRef: ShopifyVariantRef,
 )
 
 /** One event on a fulfillment's timeline, as much of it as tells one tracking checkpoint from another. */
 data class ShopifyFulfillmentEvent(
-  val id: ShopifyFulfillmentEventId,
+  val id: ShopifyFulfillmentEventRef,
   val status: FulfillmentEventStatus,
   val happenedAt: Instant,
 )
 
 /** One line of a fulfillment to create: [quantity] of a fulfillment-order line item. */
 data class FulfillmentLine(
-  val fulfillmentOrderId: String,
-  val lineItemId: String,
+  val fulfillmentOrderRef: String,
+  val lineItemRef: String,
   val quantity: Int,
 )
 

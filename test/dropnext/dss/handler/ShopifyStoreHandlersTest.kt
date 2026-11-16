@@ -142,12 +142,14 @@ class ShopifyStoreHandlersTest {
       val r = client.getStoreStatus()
       assert(r.status == HttpStatusCode.OK)
       val webhooks = r.storeStatus().webhooks
-      assert(webhooks.size == 4)
+      assert(webhooks.size == 5)
       val productsCreate = webhooks.single { it.topic == "PRODUCTS_CREATE" }
       assert(productsCreate.status == "active")
-      assert(productsCreate.id == "gid://shopify/WebhookSubscription/1")
+      assert(productsCreate.shopifyWebhookSubscriptionRef == "gid://shopify/WebhookSubscription/1")
       val ordersCreate = webhooks.single { it.topic == "ORDERS_CREATE" }
       assert(ordersCreate.status == "missing")
+      // A shop registered before the uninstall topic existed lacks it, and the status says so.
+      assert(webhooks.single { it.topic == "APP_UNINSTALLED" }.status == "missing")
       assert(ordersCreate.stale?.single()?.uri == "https://old.example/webhooks/shopify")
       assert(shopify.registerWebhookCalls.isEmpty())
     }
@@ -167,7 +169,7 @@ class ShopifyStoreHandlersTest {
       assert(r.status == HttpStatusCode.OK)
       val ordersCreate = r.storeStatus().webhooks.single { it.topic == "ORDERS_CREATE" }
       assert(ordersCreate.status == "mismatched")
-      assert(ordersCreate.id == "gid://shopify/WebhookSubscription/3")
+      assert(ordersCreate.shopifyWebhookSubscriptionRef == "gid://shopify/WebhookSubscription/3")
       assert(ordersCreate.includeFields == emptyList<String>())
       assert(ordersCreate.expectedIncludeFields == listOf("id", "admin_graphql_api_id"))
       assert(shopify.registerWebhookCalls.isEmpty())
@@ -203,7 +205,7 @@ class ShopifyStoreHandlersTest {
       assert(r.status == HttpStatusCode.OK)
       val body = r.storeStatus()
       val obsolete = body.obsoleteWebhooks.single()
-      assert(obsolete == ObsoleteShopifyWebhookRow(topic = "ORDERS_UPDATED", id = "gid://shopify/WebhookSubscription/7", status = "obsolete"))
+      assert(obsolete == ObsoleteShopifyWebhookRow(topic = "ORDERS_UPDATED", shopifyWebhookSubscriptionRef = "gid://shopify/WebhookSubscription/7", status = "obsolete"))
       assert(body.webhooks.none { it.topic == "ORDERS_UPDATED" })
       assert(shopify.deleteWebhookSubscriptionCalls.isEmpty())
     }
@@ -489,17 +491,24 @@ class ShopifyStoreHandlersTest {
       assert(body.shopifySubdomain == "acme")
       assert(body.shopDomain == "acme.myshopify.com")
       val statuses = body.webhooks.associate { row -> row.topic to row.status }
-      val expected = mapOf("PRODUCTS_UPDATE" to "updated", "PRODUCTS_CREATE" to "active", "PRODUCTS_DELETE" to "added", "ORDERS_CREATE" to "added")
+      val expected = mapOf(
+        "PRODUCTS_UPDATE" to "updated",
+        "PRODUCTS_CREATE" to "active",
+        "PRODUCTS_DELETE" to "added",
+        "ORDERS_CREATE" to "added",
+        "APP_UNINSTALLED" to "added",
+      )
       assert(statuses == expected)
       val obsolete = body.obsoleteWebhooks.single()
       assert(obsolete.topic == "ORDERS_UPDATED")
       assert(obsolete.status == "deleted")
       val summary = body.summary
-      assert(summary.added == 2)
+      assert(summary.added == 3)
       assert(summary.updated == 1)
       assert(summary.deleted == 1)
       assert(summary.obsolete == 0)
-      assert(shopify.registerWebhookCalls.map { it.first.name }.toSet() == setOf("PRODUCTS_DELETE", "ORDERS_CREATE"))
+      val registered = shopify.registerWebhookCalls.map { it.first.name }.toSet()
+      assert(registered == setOf("PRODUCTS_DELETE", "ORDERS_CREATE", "APP_UNINSTALLED"))
       assert(shopify.updateWebhookSubscriptionCalls.single().includeFields == idOnlyFields)
       assert(shopify.deleteWebhookSubscriptionCalls == listOf("gid://shopify/WebhookSubscription/3"))
     }
@@ -538,7 +547,7 @@ class ShopifyStoreHandlersTest {
       val json = r.body<JsonObject>()
       val body = AppJson.decodeFromJsonElement(RegisterShopifyWebhooksResponse.serializer(), json)
       assert(body.webhooks.all { it.status == "failed" })
-      assert(body.summary.failed == 4)
+      assert(body.summary.failed == 5)
       assert("scope missing" !in json.toString())
     }
   }

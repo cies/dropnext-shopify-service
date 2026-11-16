@@ -6,33 +6,39 @@ package dropnext.dss.domain
 // the primitive; handlers and workflows wrap at the boundary.
 
 @JvmInline
-value class ShopifyOrderId(val value: Long) {
+value class ShopifyOrderRef(val value: Long) {
   override fun toString() = value.toString()
 }
 
 @JvmInline
-value class ShopifyShopId(val value: Long) {
+value class ShopifyShopRef(val value: Long) {
   override fun toString() = value.toString()
 }
 
 @JvmInline
-value class ShopifyProductId(val value: Long) {
+value class ShopifyProductRef(val value: Long) {
   override fun toString() = value.toString()
 }
 
 @JvmInline
-value class ShopifyVariantId(val value: Long) {
+value class ShopifyVariantRef(val value: Long) {
   override fun toString() = value.toString()
 }
 
 @JvmInline
-value class ShopifyFulfillmentId(val value: Long) {
+value class ShopifyFulfillmentRef(val value: Long) {
   override fun toString() = value.toString()
 }
 
 @JvmInline
-value class ShopifyFulfillmentEventId(val value: Long) {
+value class ShopifyFulfillmentEventRef(val value: Long) {
   override fun toString() = value.toString()
+}
+
+/** One delivery of a Shopify webhook (its `X-Shopify-Webhook-Id`), the same for each redelivery of it. */
+@JvmInline
+value class ShopifyWebhookRef(val value: String) {
+  override fun toString() = value
 }
 
 /** The monolith's own id for a store row. */

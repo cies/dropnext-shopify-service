@@ -25,4 +25,10 @@ interface ShopTokenStore {
    * alone would throw the working token away together with the dead one.
    */
   fun forget(shop: ShopDomain, token: ShopifyAdminToken)
+
+  /**
+   * Drops every token of [shop]: the app was uninstalled, so Shopify has revoked them all. A stale uninstall (delivered
+   * after a reinstall) throws the new token away too, which costs one re-read from the monolith: this is only a cache.
+   */
+  fun forgetAll(shop: ShopDomain)
 }

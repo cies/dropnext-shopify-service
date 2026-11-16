@@ -69,7 +69,7 @@ class ReportShopifyAccessProblemTest {
     assert(monolith.postShopifyAccessProblemCalls.isEmpty())
     val line = lines.single { "Shopify access problem not reported" in it }
     assert(line.startsWith("ERROR "))
-    assert("reason=scope_not_requested required_scopes=read_customers" in line)
+    assert("reason=scope_not_requested requiredScopes=read_customers" in line)
   }
 
   @Test
@@ -115,7 +115,7 @@ class ReportShopifyAccessProblemTest {
     val line = lines.single { "Shopify access problem reported" in it }
     assert(line.startsWith("INFO "))
     assert("kind=access_scope_missing" in line)
-    assert("first_report=true" in line)
+    assert("firstReport=true" in line)
   }
 
   /** A store the monolith does not know is a refusal, a warning and nothing else. */

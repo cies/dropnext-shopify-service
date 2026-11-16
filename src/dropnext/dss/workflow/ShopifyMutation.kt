@@ -1,15 +1,15 @@
 package dropnext.dss.workflow
 
-import dropnext.dss.domain.ShopifyFulfillmentId
+import dropnext.dss.domain.ShopifyFulfillmentRef
 import dropnext.dss.lib.shopify.graphql.FulfillmentLine
 
 
 /** One Shopify write the shipments sync has decided on; `calculate` plans them, `effect` runs them. */
 sealed interface ShopifyMutation {
 
-  /** [trackingNumber] is the retired number the cancel is for, trimmed: the report names the cancel by it. */
+  /** [trackingNumber] is the retired tracking number the cancel is for, trimmed: the report names the cancel by it. */
   data class FulfillmentCancel(
-    val fulfillmentId: ShopifyFulfillmentId,
+    val fulfillmentRef: ShopifyFulfillmentRef,
     val trackingNumber: String,
   ) : ShopifyMutation
 

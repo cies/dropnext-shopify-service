@@ -1,16 +1,16 @@
 package dropnext.dss.lib.shopify
 
-import dropnext.dss.domain.ShopifyFulfillmentId
-import dropnext.dss.domain.ShopifyOrderId
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyFulfillmentRef
+import dropnext.dss.domain.ShopifyOrderRef
+import dropnext.dss.domain.ShopifyProductRef
 
 
 /** Numeric REST-style id from a Shopify Admin Graphql GID (`gid://shopify/Resource/123`). */
 fun legacyIdFromGid(gid: String): Long? =
   gid.substringAfterLast('/').takeIf { it.isNotEmpty() }?.toLongOrNull()
 
-fun orderGid(orderId: ShopifyOrderId): String = "gid://shopify/Order/${orderId.value}"
+fun orderGid(orderRef: ShopifyOrderRef): String = "gid://shopify/Order/${orderRef.value}"
 
-fun productGid(productId: ShopifyProductId): String = "gid://shopify/Product/${productId.value}"
+fun productGid(productRef: ShopifyProductRef): String = "gid://shopify/Product/${productRef.value}"
 
-fun fulfillmentGid(fulfillmentId: ShopifyFulfillmentId): String = "gid://shopify/Fulfillment/${fulfillmentId.value}"
+fun fulfillmentGid(fulfillmentRef: ShopifyFulfillmentRef): String = "gid://shopify/Fulfillment/${fulfillmentRef.value}"

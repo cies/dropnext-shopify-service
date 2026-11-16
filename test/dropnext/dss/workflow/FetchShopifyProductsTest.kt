@@ -3,7 +3,7 @@ package dropnext.dss.workflow
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.boot.config.Config
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.lib.shopify.graphql.ShopProduct
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlService
@@ -59,13 +59,13 @@ class FetchShopifyProductsTest {
   private fun perProduct(fake: FakeShopifyGraphqlService, vararg answers: Pair<Long, ShopifyResult<ShopProduct?>>) =
     PerProductShopify(fake, answers.toList().groupBy({ "gid://shopify/Product/${it.first}" }, { it.second }))
 
-  private fun ids(vararg productIds: Long) = productIds.map(::ShopifyProductId)
+  private fun ids(vararg productRefs: Long) = productRefs.map(::ShopifyProductRef)
 
   private val throttledOnAHalfFullBucket = throttledError(standardBucket(600.0), requestedCost = 800)
 
-  private fun product(id: Long, vararg variantIds: Long): ShopProduct =
+  private fun product(id: Long, vararg variantRefs: Long): ShopProduct =
     ShopProduct(
-      product = sampleProduct(legacyResourceId = id.toString(), variants = variantIds.map { sampleProductVariant(it.toString()) }),
+      product = sampleProduct(legacyResourceId = id.toString(), variants = variantRefs.map { sampleProductVariant(it.toString()) }),
       shopCurrencyCode = "EUR",
       rateBudget = budget,
     )
@@ -78,10 +78,10 @@ class FetchShopifyProductsTest {
     val fetched = fetchShopifyProducts(shopify, ids(501, 502), statusWarning, pause = recordPause).successValue()
 
     assert(fake.productByIdCalls == listOf("gid://shopify/Product/501", "gid://shopify/Product/502"))
-    assert(fetched.productVariants.map { it.productVariantId } == listOf(11L, 12L, 21L))
+    assert(fetched.productVariants.map { it.shopifyVariantRef } == listOf(11L, 12L, 21L))
     assert(fetched.productVariants.all { it.priceCurrency == "EUR" })
-    assert(fetched.missingProductIds.isEmpty())
-    assert(fetched.unfetchedProductIds.isEmpty())
+    assert(fetched.missingProductRefs.isEmpty())
+    assert(fetched.unfetchedProductRefs.isEmpty())
     // The bucket was well above half, so there is nothing to wait for.
     assert(fetched.nextRequestAfter == Duration.ZERO)
     assert(pauses.isEmpty())
@@ -94,8 +94,8 @@ class FetchShopifyProductsTest {
 
     val fetched = fetchShopifyProducts(shopify, ids(501, 502), statusWarning, pause = recordPause).successValue()
 
-    assert(fetched.missingProductIds == listOf(ShopifyProductId(501)))
-    assert(fetched.productVariants.map { it.productVariantId } == listOf(21L))
+    assert(fetched.missingProductRefs == listOf(ShopifyProductRef(501)))
+    assert(fetched.productVariants.map { it.shopifyVariantRef } == listOf(21L))
   }
 
   /**
@@ -115,9 +115,9 @@ class FetchShopifyProductsTest {
 
     val fetched = fetchShopifyProducts(shopify, ids(501, 502, 503), statusWarning, pause = recordPause).successValue()
 
-    assert(fetched.productVariants.map { it.productVariantId } == listOf(11L))
-    assert(fetched.missingProductIds.isEmpty())
-    assert(fetched.unfetchedProductIds == ids(502, 503))
+    assert(fetched.productVariants.map { it.shopifyVariantRef } == listOf(11L))
+    assert(fetched.missingProductRefs.isEmpty())
+    assert(fetched.unfetchedProductRefs == ids(502, 503))
     // The failing product was asked for again as often as the retries allow; the third was never asked for.
     val gids = listOf("gid://shopify/Product/501") + List(FETCH_PAGE_RETRIES + 1) { "gid://shopify/Product/502" }
     assert(fake.productByIdCalls == gids)
@@ -142,8 +142,8 @@ class FetchShopifyProductsTest {
 
     val fetched = fetchShopifyProducts(shopify, ids(501, 502, 503), statusWarning, pause = recordPause).successValue()
 
-    assert(fetched.productVariants.map { it.productVariantId } == listOf(11L, 12L))
-    assert(fetched.unfetchedProductIds == ids(502, 503))
+    assert(fetched.productVariants.map { it.shopifyVariantRef } == listOf(11L, 12L))
+    assert(fetched.unfetchedProductRefs == ids(502, 503))
     assert(fetched.nextRequestAfter == 4.seconds)
     // Each retry waited for the query's cost, which is longer than the backoff.
     assert(pauses == listOf(4.seconds, 4.seconds))
@@ -161,8 +161,8 @@ class FetchShopifyProductsTest {
 
     val fetched = fetchShopifyProducts(shopify, ids(501, 502), statusWarning, pause = recordPause).successValue()
 
-    assert(fetched.productVariants.map { it.productVariantId } == listOf(11L, 21L))
-    assert(fetched.unfetchedProductIds.isEmpty())
+    assert(fetched.productVariants.map { it.shopifyVariantRef } == listOf(11L, 21L))
+    assert(fetched.unfetchedProductRefs.isEmpty())
     assert(pauses == listOf(4.seconds))
   }
 
@@ -213,8 +213,8 @@ class FetchShopifyProductsTest {
     )
       .successValue()
 
-    assert(fetched.productVariants.map { it.productVariantId } == listOf(11L))
-    assert(fetched.unfetchedProductIds == ids(502, 503))
+    assert(fetched.productVariants.map { it.shopifyVariantRef } == listOf(11L))
+    assert(fetched.unfetchedProductRefs == ids(502, 503))
   }
 
   /** A product this service cannot load is not the monolith's to retry blindly, but the ones before it still count. */
@@ -229,8 +229,8 @@ class FetchShopifyProductsTest {
 
     val fetched = fetchShopifyProducts(shopify, ids(501, 502), statusWarning, pause = recordPause).successValue()
 
-    assert(fetched.productVariants.map { it.productVariantId } == listOf(11L))
-    assert(fetched.unfetchedProductIds == ids(502))
+    assert(fetched.productVariants.map { it.shopifyVariantRef } == listOf(11L))
+    assert(fetched.unfetchedProductRefs == ids(502))
     assert(fake.productByIdCalls == listOf("gid://shopify/Product/501", "gid://shopify/Product/502"))
     assert(pauses.isEmpty())
   }
@@ -269,7 +269,7 @@ class FetchShopifyProductsTest {
 
     val fetched = fetchShopifyProducts(fake, ids(501), statusWarning, pause = recordPause).successValue()
 
-    assert(fetched.productVariants.map { it.productVariantId } == (1L..150L).toList())
+    assert(fetched.productVariants.map { it.shopifyVariantRef } == (1L..150L).toList())
     assert(fake.productByIdCursors == listOf(null, "c1"))
   }
 
@@ -283,7 +283,7 @@ class FetchShopifyProductsTest {
     val fetched = fetchShopifyProducts(fake, ids(501), statusWarning, pause = recordPause).successValue()
 
     assert(fetched.productVariants.isEmpty())
-    assert(fetched.missingProductIds == listOf(ShopifyProductId(501)))
+    assert(fetched.missingProductRefs == listOf(ShopifyProductRef(501)))
   }
 
   /** The monolith has stopped reading by then; the answer says so in a way it retries. */
@@ -311,7 +311,7 @@ class FetchShopifyProductsTest {
   @ResourceLock(GLOBAL_LOG_REGISTRY)
   fun `products whose status this build does not know are warned about once across fetches`() {
     val unknown = { id: Long ->
-      val product = sampleProduct(legacyResourceId = "$id", variantId = "${id}1", status = GraphqlProductStatus.__UNKNOWN_VALUE)
+      val product = sampleProduct(legacyResourceId = "$id", variantRef = "${id}1", status = GraphqlProductStatus.__UNKNOWN_VALUE)
       Success(ShopProduct(product, "EUR"))
     }
     val shopify = perProduct(FakeShopifyGraphqlService(), 501L to unknown(501), 502L to unknown(502))
@@ -333,6 +333,6 @@ class FetchShopifyProductsTest {
     val fetched = fetchShopifyProducts(fake, ids(501), statusWarning, pause = recordPause).successValue()
 
     assert(fetched.productVariants.isEmpty())
-    assert(fetched.missingProductIds.isEmpty())
+    assert(fetched.missingProductRefs.isEmpty())
   }
 }

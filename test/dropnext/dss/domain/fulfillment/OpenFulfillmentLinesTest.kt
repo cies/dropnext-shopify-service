@@ -18,22 +18,22 @@ class OpenFulfillmentLinesTest {
   @Test
   fun `indexes the lines of open fulfillment orders by variant id`() {
     val order = orderWithFulfillmentOrders(
-      openFulfillmentOrder(foId = 301L, lineItemId = 401L, variantId = 101L, remaining = 2),
-      openFulfillmentOrder(foId = 302L, lineItemId = 402L, variantId = 202L, remaining = 3, status = FulfillmentOrderStatus.IN_PROGRESS),
+      openFulfillmentOrder(foId = 301L, lineItemRef = 401L, variantRef = 101L, remaining = 2),
+      openFulfillmentOrder(foId = 302L, lineItemRef = 402L, variantRef = 202L, remaining = 3, status = FulfillmentOrderStatus.IN_PROGRESS),
     )
     val lines = openFulfillmentLines(order)
     assert(lines.keys == setOf(101L, 202L))
     val first = lines.getValue(101L).single()
-    assert(first.fulfillmentOrderId == "gid://shopify/FulfillmentOrder/301")
+    assert(first.fulfillmentOrderRef == "gid://shopify/FulfillmentOrder/301")
     assert(first.line.id == "gid://shopify/FulfillmentOrderLineItem/401")
-    assert(lines.getValue(202L).single().fulfillmentOrderId == "gid://shopify/FulfillmentOrder/302")
+    assert(lines.getValue(202L).single().fulfillmentOrderRef == "gid://shopify/FulfillmentOrder/302")
   }
 
   @Test
   fun `leaves out closed and canceled fulfillment orders`() {
     val order = orderWithFulfillmentOrders(
-      openFulfillmentOrder(foId = 301L, lineItemId = 401L, variantId = 101L, remaining = 2, status = FulfillmentOrderStatus.CLOSED),
-      openFulfillmentOrder(foId = 302L, lineItemId = 402L, variantId = 202L, remaining = 2, status = FulfillmentOrderStatus.CANCELLED),
+      openFulfillmentOrder(foId = 301L, lineItemRef = 401L, variantRef = 101L, remaining = 2, status = FulfillmentOrderStatus.CLOSED),
+      openFulfillmentOrder(foId = 302L, lineItemRef = 402L, variantRef = 202L, remaining = 2, status = FulfillmentOrderStatus.CANCELLED),
     )
     assert(openFulfillmentLines(order).isEmpty())
   }
@@ -56,9 +56,9 @@ class OpenFulfillmentLinesTest {
   @Test
   fun `keeps Graphql order inside a variant's group`() {
     val order = orderWithFulfillmentOrders(
-      openFulfillmentOrder(foId = 301L, lineItemId = 401L, variantId = 101L, remaining = 1),
-      openFulfillmentOrder(foId = 302L, lineItemId = 402L, variantId = 101L, remaining = 5),
-      openFulfillmentOrder(foId = 303L, lineItemId = 403L, variantId = 101L, remaining = 2),
+      openFulfillmentOrder(foId = 301L, lineItemRef = 401L, variantRef = 101L, remaining = 1),
+      openFulfillmentOrder(foId = 302L, lineItemRef = 402L, variantRef = 101L, remaining = 5),
+      openFulfillmentOrder(foId = 303L, lineItemRef = 403L, variantRef = 101L, remaining = 2),
     )
     val ids = openFulfillmentLines(order).getValue(101L).map { it.line.id }
     assert(ids == listOf("gid://shopify/FulfillmentOrderLineItem/401", "gid://shopify/FulfillmentOrderLineItem/402", "gid://shopify/FulfillmentOrderLineItem/403"))
@@ -66,20 +66,20 @@ class OpenFulfillmentLinesTest {
 
   @Test
   fun `an unknown variant has no lines`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(foId = 301L, lineItemId = 401L, variantId = 101L, remaining = 2))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(foId = 301L, lineItemRef = 401L, variantRef = 101L, remaining = 2))
     assert(openFulfillmentLines(order)[999L].orEmpty().isEmpty())
   }
 
   @Test
   fun `availableGiven an empty plan is the snapshot remaining quantity`() {
-    val line = openFulfillmentLines(orderWithFulfillmentOrders(openFulfillmentOrder(foId = 301L, lineItemId = 401L, variantId = 101L, remaining = 3)))
+    val line = openFulfillmentLines(orderWithFulfillmentOrders(openFulfillmentOrder(foId = 301L, lineItemRef = 401L, variantRef = 101L, remaining = 3)))
       .getValue(101L).single()
     assert(line.availableGiven(emptyList()) == 3)
   }
 
   @Test
   fun `availableGiven subtracts what the plan already claims on the same line`() {
-    val line = openFulfillmentLines(orderWithFulfillmentOrders(openFulfillmentOrder(foId = 301L, lineItemId = 401L, variantId = 101L, remaining = 3)))
+    val line = openFulfillmentLines(orderWithFulfillmentOrders(openFulfillmentOrder(foId = 301L, lineItemRef = 401L, variantRef = 101L, remaining = 3)))
       .getValue(101L).single()
     val planned = listOf(
       FulfillmentOrderLineItemInput(id = "gid://shopify/FulfillmentOrderLineItem/401", quantity = 1),
@@ -90,7 +90,7 @@ class OpenFulfillmentLinesTest {
 
   @Test
   fun `availableGiven ignores what the plan claims on another line`() {
-    val line = openFulfillmentLines(orderWithFulfillmentOrders(openFulfillmentOrder(foId = 301L, lineItemId = 401L, variantId = 101L, remaining = 3)))
+    val line = openFulfillmentLines(orderWithFulfillmentOrders(openFulfillmentOrder(foId = 301L, lineItemRef = 401L, variantRef = 101L, remaining = 3)))
       .getValue(101L).single()
     val planned = listOf(FulfillmentOrderLineItemInput(id = "gid://shopify/FulfillmentOrderLineItem/402", quantity = 2))
     assert(line.availableGiven(planned) == 3)

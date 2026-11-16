@@ -2,6 +2,7 @@ package dropnext.dss.lib.shopify.webhook
 
 import dropnext.dss.domain.ShopDomain
 import dropnext.dss.lib.json.AppJson
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -22,5 +23,18 @@ fun shopDomainFromWebhook(shopDomainHeader: String?, webhookBody: String?): Shop
   val root = runCatching { AppJson.parseToJsonElement(webhookBody).jsonObject }.getOrNull()
     ?: return null
   return root["domain"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+    ?.let { ShopDomain.parse(it) }
+}
+
+/**
+ * The shop an `app/uninstalled` webhook is about, from the `myshopify_domain` of the shop object that is its body.
+ * The HMAC covers the body alone, so this is the shop Shopify signed for, where the header only claims one:
+ * a delivery whose header is missing still disconnects its store, and one whose header names another shop disconnects no other.
+ * `domain` never stands in: it is the storefront's host, a custom domain as often as not.
+ */
+fun shopDomainFromAppUninstalledWebhook(webhookBody: String): ShopDomain? {
+  val root = runCatching { AppJson.parseToJsonElement(webhookBody).jsonObject }.getOrNull()
+    ?: return null
+  return (root["myshopify_domain"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
     ?.let { ShopDomain.parse(it) }
 }

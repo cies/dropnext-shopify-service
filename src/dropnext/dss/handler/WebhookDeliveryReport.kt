@@ -21,12 +21,17 @@ import kotlinx.serialization.Serializable
  */
 data class WebhookDeliveryReport(
   val topic: String,
-  /** Shopify's `X-Shopify-Webhook-Id`: the same id on two lines is a redelivery, the only visibility into Shopify's retries. */
-  val webhookId: String?,
+  /** Shopify's `X-Shopify-Webhook-Id`: the same ref on two lines is a redelivery, the only visibility into Shopify's retries. */
+  val webhookRef: String?,
   /** Receipt time minus Shopify's `X-Shopify-Triggered-At`, when the header parsed. */
   val lagMillis: Long?,
   val tookMillis: Long,
   val outcome: WebhookMirrorOutcome,
+  /**
+   * The monolith's answer to a forwarded uninstall: `false` when it left the store as it was (disconnected already, a
+   * stale uninstall, a shop it does not know), `null` for every other delivery and an uninstall it was not told of.
+   */
+  val disconnected: Boolean? = null,
 ) {
 
   val outcomeLabel: String
@@ -91,14 +96,15 @@ data class WebhookDeliveryReport(
   /** The summary line of a delivery, in the `key=value` style Logflare queries are written against. */
   fun logLine(answeredStatus: Int): String = buildString {
     append("Webhook done topic=").append(topic)
-    append(" webhook_id=").append(webhookId ?: "-")
+    append(" webhookRef=").append(webhookRef ?: "-")
     append(" outcome=").append(outcomeLabel)
+    disconnected?.let { append(" disconnected=").append(it) }
     skipReasonLabel?.let { append(" reason=").append(it) }
     errorLabel?.let { append(" transient=").append(outcome.isTransient).append(" error=").append(it) }
     if (graphqlErrorCodes.isNotEmpty()) append(" codes=").append(graphqlErrorCodes.joinToString(","))
-    if (requiredScopeHandles.isNotEmpty()) append(" required_scopes=").append(requiredScopeHandles.joinToString(","))
-    lagMillis?.let { append(" lag_ms=").append(it) }
-    append(" took_ms=").append(tookMillis)
+    if (requiredScopeHandles.isNotEmpty()) append(" requiredScopes=").append(requiredScopeHandles.joinToString(","))
+    lagMillis?.let { append(" lagMs=").append(it) }
+    append(" tookMs=").append(tookMillis)
     append(" answered=").append(answeredStatus)
   }
 
@@ -110,7 +116,8 @@ data class WebhookDeliveryReport(
 private val WebhookSkipReason.logLevel: WebhookDeliveryReport.LogLevel
   get() = when (this) {
     WebhookSkipReason.NO_SHOP_DOMAIN, WebhookSkipReason.NO_ADMIN_TOKEN -> WebhookDeliveryReport.LogLevel.ERROR
-    WebhookSkipReason.NO_RESOURCE_ID -> WebhookDeliveryReport.LogLevel.WARN
+    // A replay is worth a look; a late delivery after a quick reinstall is the harmless kind of the same line.
+    WebhookSkipReason.NO_RESOURCE_REF, WebhookSkipReason.UNINSTALL_NOT_CONFIRMED -> WebhookDeliveryReport.LogLevel.WARN
     WebhookSkipReason.PRODUCT_GONE, WebhookSkipReason.NO_MAPPABLE_LINES, WebhookSkipReason.TOPIC_NOT_MIRRORED,
       -> WebhookDeliveryReport.LogLevel.INFO
   }

@@ -10,12 +10,12 @@ import dev.forkhandles.result4k.map
 import dropnext.dss.domain.ProductCount
 import dropnext.dss.domain.ShopDomain
 import dropnext.dss.domain.ShopifyAdminToken
-import dropnext.dss.domain.ShopifyFulfillmentEventId
-import dropnext.dss.domain.ShopifyFulfillmentId
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyFulfillmentEventRef
+import dropnext.dss.domain.ShopifyFulfillmentRef
+import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.domain.ShopifyQueryCost
-import dropnext.dss.domain.ShopifyShopId
-import dropnext.dss.domain.ShopifyVariantId
+import dropnext.dss.domain.ShopifyShopRef
+import dropnext.dss.domain.ShopifyVariantRef
 import dropnext.dss.domain.WebhookSubscriptionStatus
 import dropnext.dss.domain.fulfillment.PackageContent
 import dropnext.dss.domain.fulfillment.PackageLine
@@ -31,7 +31,7 @@ import dropnext.graphql.generated.GetFulfillmentContent
 import dropnext.graphql.generated.GetFulfillmentEvents
 import dropnext.graphql.generated.GetOrderForDss
 import dropnext.graphql.generated.GetProductById
-import dropnext.graphql.generated.GetProductVariantIdsPage
+import dropnext.graphql.generated.GetProductVariantRefsPage
 import dropnext.graphql.generated.GetWebhookSubscriptions
 import dropnext.graphql.generated.ProductsCount
 import dropnext.graphql.generated.RegisterWebhook
@@ -115,7 +115,7 @@ class HttpShopifyGraphqlService(
   override suspend fun shopIdentity(): ShopifyResult<ShopIdentityInfo> =
     execute(ShopIdentity()).map { data ->
       ShopIdentityInfo(
-        shopId = legacyIdFromGid(data.shop.id)?.let(::ShopifyShopId),
+        shopRef = legacyIdFromGid(data.shop.id)?.let(::ShopifyShopRef),
         domain = ShopDomain.parse(data.shop.myshopifyDomain) ?: shop,
       )
     }
@@ -156,17 +156,17 @@ class HttpShopifyGraphqlService(
       )
     }
 
-  override suspend fun productVariantIdsPage(first: Int, after: String?): ShopifyResult<ShopifyCatalogPage> =
-    executeCosted(GetProductVariantIdsPage(GetProductVariantIdsPage.Variables(first = first, after = after)))
+  override suspend fun productVariantRefsPage(first: Int, after: String?): ShopifyResult<ShopifyCatalogPage> =
+    executeCosted(GetProductVariantRefsPage(GetProductVariantRefsPage.Variables(first = first, after = after)))
       .map { (data, cost) ->
         val connection = data.productVariants
         ShopifyCatalogPage(
           // A variant or product whose id will not parse is left out rather than failing the page: it could never
           // match a monolith row, which keys on the numeric id, so it is not a difference anyone could act on.
           entries = connection.nodes.mapNotNull { node ->
-            val variantId = node.legacyResourceId.toLongOrNull() ?: return@mapNotNull null
-            val productId = node.product.legacyResourceId.toLongOrNull() ?: return@mapNotNull null
-            ShopifyCatalogEntry(ShopifyProductId(productId), ShopifyVariantId(variantId))
+            val variantRef = node.legacyResourceId.toLongOrNull() ?: return@mapNotNull null
+            val productRef = node.product.legacyResourceId.toLongOrNull() ?: return@mapNotNull null
+            ShopifyCatalogEntry(ShopifyProductRef(productRef), ShopifyVariantRef(variantRef))
           },
           nextCursor = connection.pageInfo.endCursor.takeIf { connection.pageInfo.hasNextPage },
           rateBudget = cost?.budget,
@@ -197,9 +197,9 @@ class HttpShopifyGraphqlService(
       fulfillmentLineItemsFirst = FULFILLMENT_LINE_ITEMS_PAGE_SIZE,
     )
     return execute(GetFulfillmentContent(variables)).flatMap { data ->
-      val fulfillmentId = legacyIdFromGid(fulfillmentGid) ?: fulfillmentGid
+      val fulfillmentRef = legacyIdFromGid(fulfillmentGid) ?: fulfillmentGid
       val lines = data.fulfillment?.fulfillmentLineItems
-        ?: return@flatMap Failure(ShopifyError.NotFound("fulfillment $fulfillmentId not found"))
+        ?: return@flatMap Failure(ShopifyError.NotFound("fulfillment $fulfillmentRef not found"))
       if (lines.pageInfo.hasNextPage) {
         val truncated = ShopifyError.Truncated("fulfillment.fulfillmentLineItems", FULFILLMENT_LINE_ITEMS_PAGE_SIZE)
         return@flatMap Failure(truncated)
@@ -208,11 +208,11 @@ class HttpShopifyGraphqlService(
         PackageLine(it.lineItem.variant?.legacyResourceId?.toLongOrNull(), it.quantity)
       }
       val content = packageContentOf(packageLines)
-      // Unknown content matches no shipment, so the fulfillment under a retired number is replaced whenever its
+      // Unknown content matches no shipment, so the fulfillment under a retired tracking number is replaced whenever its
       // shipment fits: worth a line, since the cause is a deleted variant rather than anything the sync did.
       if (content == PackageContent.Unknown) {
         log.warn {
-          "Fulfillment content unknown fulfillmentId=$fulfillmentId reason=line_without_variant_or_quantity"
+          "Fulfillment content unknown fulfillmentRef=$fulfillmentRef reason=line_without_variant_or_quantity"
         }
       }
       Success(content)
@@ -222,9 +222,9 @@ class HttpShopifyGraphqlService(
   override suspend fun fulfillmentEvents(fulfillmentGid: String): ShopifyResult<List<ShopifyFulfillmentEvent>> {
     val variables = GetFulfillmentEvents.Variables(id = fulfillmentGid, eventsFirst = FULFILLMENT_EVENTS_PAGE_SIZE)
     return execute(GetFulfillmentEvents(variables)).flatMap { data ->
-      val fulfillmentId = legacyIdFromGid(fulfillmentGid) ?: fulfillmentGid
+      val fulfillmentRef = legacyIdFromGid(fulfillmentGid) ?: fulfillmentGid
       val nodes = data.fulfillment?.events?.nodes
-        ?: return@flatMap Failure(ShopifyError.NotFound("fulfillment $fulfillmentId not found"))
+        ?: return@flatMap Failure(ShopifyError.NotFound("fulfillment $fulfillmentRef not found"))
       // An event that does not read is refused rather than skipped: skipping it could recreate the very event it is.
       val events = nodes.map { node ->
         val id = legacyIdFromGid(node.id)
@@ -234,7 +234,7 @@ class HttpShopifyGraphqlService(
           val detail = "fulfillment event ${node.id} happenedAt is not a date and time: ${node.happenedAt}"
           return@flatMap Failure(ShopifyError.Undecodable(detail))
         }
-        ShopifyFulfillmentEvent(ShopifyFulfillmentEventId(id), node.status, happenedAt)
+        ShopifyFulfillmentEvent(ShopifyFulfillmentEventRef(id), node.status, happenedAt)
       }
       Success(events)
     }
@@ -257,13 +257,13 @@ class HttpShopifyGraphqlService(
     lines: List<FulfillmentLine>,
     tracking: FulfillmentTracking,
     notifyCustomer: Boolean,
-  ): ShopifyResult<ShopifyFulfillmentId> {
+  ): ShopifyResult<ShopifyFulfillmentRef> {
     val lineItemsByFulfillmentOrder = lines
-      .groupBy { it.fulfillmentOrderId }
-      .map { (fulfillmentOrderId, lineItems) ->
+      .groupBy { it.fulfillmentOrderRef }
+      .map { (fulfillmentOrderRef, lineItems) ->
         FulfillmentOrderLineItemsInput(
-          fulfillmentOrderId = fulfillmentOrderId,
-          fulfillmentOrderLineItems = lineItems.map { FulfillmentOrderLineItemInput(id = it.lineItemId, quantity = it.quantity) },
+          fulfillmentOrderId = fulfillmentOrderRef,
+          fulfillmentOrderLineItems = lineItems.map { FulfillmentOrderLineItemInput(id = it.lineItemRef, quantity = it.quantity) },
         )
       }
     val request = FulfillmentCreateWithLineItems(
@@ -283,7 +283,7 @@ class HttpShopifyGraphqlService(
         ?: return@flatMap Failure(ShopifyError.GraphqlError("fulfillment missing in response"))
       val id = fulfillment.legacyResourceId.toLongOrNull() ?: legacyIdFromGid(fulfillment.id)
         ?: return@flatMap Failure(ShopifyError.GraphqlError("unparseable fulfillment id ${fulfillment.id}"))
-      Success(ShopifyFulfillmentId(id))
+      Success(ShopifyFulfillmentRef(id))
     }
   }
 
@@ -292,7 +292,7 @@ class HttpShopifyGraphqlService(
     status: FulfillmentEventStatus,
     happenedAt: String,
     message: String?,
-  ): ShopifyResult<ShopifyFulfillmentEventId> {
+  ): ShopifyResult<ShopifyFulfillmentEventRef> {
     val input = FulfillmentEventInput(fulfillmentId = fulfillmentGid, happenedAt = happenedAt, status = status, message = message)
     return execute(FulfillmentEventCreateMutation(FulfillmentEventCreateMutation.Variables(input))).flatMap { data ->
       val payload = data.fulfillmentEventCreate
@@ -308,7 +308,7 @@ class HttpShopifyGraphqlService(
       val id = legacyIdFromGid(eventGid)
         ?: return@flatMap Failure(ShopifyError.Undecodable("fulfillment event id $eventGid carries no number"))
 
-      Success(ShopifyFulfillmentEventId(id))
+      Success(ShopifyFulfillmentEventRef(id))
     }
   }
 
@@ -333,11 +333,11 @@ class HttpShopifyGraphqlService(
     }
 
   override suspend fun updateWebhookSubscription(
-    subscriptionId: String,
+    subscriptionRef: String,
     callbackUrl: String,
     includeFields: List<String>?,
   ): ShopifyResult<WebhookSubscriptionStatus> {
-    val variables = UpdateWebhookSubscription.Variables(id = subscriptionId, uri = callbackUrl, includeFields = includeFields)
+    val variables = UpdateWebhookSubscription.Variables(id = subscriptionRef, uri = callbackUrl, includeFields = includeFields)
     return execute(UpdateWebhookSubscription(variables)).flatMap { data ->
       val payload = data.webhookSubscriptionUpdate
       val userErrors = payload?.userErrors.orEmpty().map { fieldPrefixedUserError(it.field, it.message) }
@@ -348,8 +348,8 @@ class HttpShopifyGraphqlService(
     }
   }
 
-  override suspend fun deleteWebhookSubscription(subscriptionId: String): ShopifyResult<Unit> =
-    execute(DeleteWebhookSubscription(DeleteWebhookSubscription.Variables(id = subscriptionId))).flatMap { data ->
+  override suspend fun deleteWebhookSubscription(subscriptionRef: String): ShopifyResult<Unit> =
+    execute(DeleteWebhookSubscription(DeleteWebhookSubscription.Variables(id = subscriptionRef))).flatMap { data ->
       val payload = data.webhookSubscriptionDelete
       val userErrors = payload?.userErrors.orEmpty().map { fieldPrefixedUserError(it.field, it.message) }
       if (userErrors.isNotEmpty()) return@flatMap Failure(ShopifyError.UserError(userErrors))

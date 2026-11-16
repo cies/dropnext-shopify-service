@@ -5,9 +5,9 @@ import dev.forkhandles.result4k.Success
 import dropnext.dss.domain.ProductCount
 import dropnext.dss.domain.ShopDomain
 import dropnext.dss.domain.ShopifyAccessScope
-import dropnext.dss.domain.ShopifyFulfillmentEventId
-import dropnext.dss.domain.ShopifyFulfillmentId
-import dropnext.dss.domain.ShopifyShopId
+import dropnext.dss.domain.ShopifyFulfillmentEventRef
+import dropnext.dss.domain.ShopifyFulfillmentRef
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.domain.WebhookSubscriptionStatus
 import dropnext.dss.domain.fulfillment.PackageContent
 import dropnext.dss.lib.shopify.graphql.FulfillmentLine
@@ -44,7 +44,7 @@ class FakeShopifyGraphqlService(
   // ---------- stubbable results + recordings (only what tests use today) ----------
 
   var shopIdentityResult: ShopifyResult<ShopIdentityInfo> =
-    Success(ShopIdentityInfo(shopId = ShopifyShopId(0L), domain = shop))
+    Success(ShopIdentityInfo(shopRef = ShopifyShopRef(0L), domain = shop))
   val shopIdentityCalls: MutableList<ShopDomain> = mutableListOf()
 
   var productCountResult: ShopifyResult<ProductCount> = Success(ProductCount(count = 0, isExact = true))
@@ -64,13 +64,13 @@ class FakeShopifyGraphqlService(
   /** How long each `productById` call takes to answer: what makes a product of many pages outlive a webhook's budget. */
   var productByIdDelay: Duration = Duration.ZERO
 
-  var productVariantIdsPageResult: ShopifyResult<ShopifyCatalogPage> =
+  var productVariantRefsPageResult: ShopifyResult<ShopifyCatalogPage> =
     Success(ShopifyCatalogPage(entries = emptyList(), nextCursor = null))
 
   /** Drained one page per call, so a test can walk several pages; the single result is used once it runs out. */
-  val productVariantIdsPageResultQueue: MutableList<ShopifyResult<ShopifyCatalogPage>> = mutableListOf()
+  val productVariantRefsPageResultQueue: MutableList<ShopifyResult<ShopifyCatalogPage>> = mutableListOf()
 
-  val productVariantIdsPageCalls: MutableList<RecordedCatalogPageCall> = mutableListOf()
+  val productVariantRefsPageCalls: MutableList<RecordedCatalogPageCall> = mutableListOf()
 
   var orderForDssResult: ShopifyResult<Order> = Failure(ShopifyError.NotFound("order not found"))
 
@@ -105,12 +105,12 @@ class FakeShopifyGraphqlService(
   var shipmentSyncTimeSource: MutableTimeSource? = null
   var shipmentSyncCallTakes: Duration = Duration.ZERO
 
-  var createFulfillmentResult: ShopifyResult<ShopifyFulfillmentId> =
+  var createFulfillmentResult: ShopifyResult<ShopifyFulfillmentRef> =
     Failure(ShopifyError.UserError(listOf("fulfillment missing in response")))
-  val createFulfillmentResultQueue: MutableList<ShopifyResult<ShopifyFulfillmentId>> = mutableListOf()
+  val createFulfillmentResultQueue: MutableList<ShopifyResult<ShopifyFulfillmentRef>> = mutableListOf()
   val createFulfillmentCalls: MutableList<RecordedCreateFulfillmentCall> = mutableListOf()
 
-  var createFulfillmentEventResult: ShopifyResult<ShopifyFulfillmentEventId> =
+  var createFulfillmentEventResult: ShopifyResult<ShopifyFulfillmentEventRef> =
     Failure(ShopifyError.NotFound("missing fulfillment event id"))
   val createFulfillmentEventCalls: MutableList<RecordedFulfillmentEventCall> = mutableListOf()
 
@@ -153,10 +153,10 @@ class FakeShopifyGraphqlService(
     return if (productByIdResultQueue.isNotEmpty()) productByIdResultQueue.removeAt(0) else productByIdResult
   }
 
-  override suspend fun productVariantIdsPage(first: Int, after: String?): ShopifyResult<ShopifyCatalogPage> {
-    productVariantIdsPageCalls.add(RecordedCatalogPageCall(first, after))
-    return if (productVariantIdsPageResultQueue.isNotEmpty()) productVariantIdsPageResultQueue.removeAt(0)
-    else productVariantIdsPageResult
+  override suspend fun productVariantRefsPage(first: Int, after: String?): ShopifyResult<ShopifyCatalogPage> {
+    productVariantRefsPageCalls.add(RecordedCatalogPageCall(first, after))
+    return if (productVariantRefsPageResultQueue.isNotEmpty()) productVariantRefsPageResultQueue.removeAt(0)
+    else productVariantRefsPageResult
   }
 
   override suspend fun orderForDss(orderGid: String): ShopifyResult<Order> {
@@ -195,7 +195,7 @@ class FakeShopifyGraphqlService(
     lines: List<FulfillmentLine>,
     tracking: FulfillmentTracking,
     notifyCustomer: Boolean,
-  ): ShopifyResult<ShopifyFulfillmentId> {
+  ): ShopifyResult<ShopifyFulfillmentRef> {
     createFulfillmentCalls.add(RecordedCreateFulfillmentCall(lines = lines, tracking = tracking, notifyCustomer = notifyCustomer))
     passShipmentSyncCallTime()
     if (createFulfillmentResultQueue.isNotEmpty()) {
@@ -209,7 +209,7 @@ class FakeShopifyGraphqlService(
     status: FulfillmentEventStatus,
     happenedAt: String,
     message: String?,
-  ): ShopifyResult<ShopifyFulfillmentEventId> {
+  ): ShopifyResult<ShopifyFulfillmentEventRef> {
     createFulfillmentEventCalls.add(
       RecordedFulfillmentEventCall(fulfillmentGid = fulfillmentGid, status = status, happenedAt = happenedAt, message = message),
     )
@@ -232,16 +232,16 @@ class FakeShopifyGraphqlService(
   }
 
   override suspend fun updateWebhookSubscription(
-    subscriptionId: String,
+    subscriptionRef: String,
     callbackUrl: String,
     includeFields: List<String>?,
   ): ShopifyResult<WebhookSubscriptionStatus> {
-    updateWebhookSubscriptionCalls.add(RecordedUpdateWebhookSubscriptionCall(subscriptionId, callbackUrl, includeFields))
+    updateWebhookSubscriptionCalls.add(RecordedUpdateWebhookSubscriptionCall(subscriptionRef, callbackUrl, includeFields))
     return updateWebhookSubscriptionResult
   }
 
-  override suspend fun deleteWebhookSubscription(subscriptionId: String): ShopifyResult<Unit> {
-    deleteWebhookSubscriptionCalls.add(subscriptionId)
+  override suspend fun deleteWebhookSubscription(subscriptionRef: String): ShopifyResult<Unit> {
+    deleteWebhookSubscriptionCalls.add(subscriptionRef)
     return deleteWebhookSubscriptionResult
   }
 
@@ -252,8 +252,8 @@ class FakeShopifyGraphqlService(
     productByIdCursors.clear()
     productByIdResultQueue.clear()
     productByIdDelay = Duration.ZERO
-    productVariantIdsPageCalls.clear()
-    productVariantIdsPageResultQueue.clear()
+    productVariantRefsPageCalls.clear()
+    productVariantRefsPageResultQueue.clear()
     orderForDssCalls.clear()
     orderForDssResultQueue.clear()
     orderForDssDelay = Duration.ZERO
@@ -287,7 +287,7 @@ data class RecordedCreateFulfillmentCall(
 )
 
 data class RecordedUpdateWebhookSubscriptionCall(
-  val subscriptionId: String,
+  val subscriptionRef: String,
   val callbackUrl: String,
   val includeFields: List<String>?,
 )

@@ -5,11 +5,13 @@ import dev.forkhandles.result4k.Success
 import dropnext.dss.contract.CreateShopifyOrderRequest
 import dropnext.dss.contract.ShopifyAccessProblemRequest
 import dropnext.dss.contract.ShopifyAccessProblemResponse
+import dropnext.dss.contract.StoreUninstallRequest
+import dropnext.dss.contract.StoreUninstallResponse
 import dropnext.dss.contract.UpdateStoreApiKeyRequest
 import dropnext.dss.contract.UpsertProductVariantsRequest
 import dropnext.dss.domain.ShopifyAdminToken
-import dropnext.dss.domain.ShopifyProductId
-import dropnext.dss.domain.ShopifyShopId
+import dropnext.dss.domain.ShopifyProductRef
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.domain.StoreId
 import dropnext.dss.lib.monolith.CreateOrderOutcome
 import dropnext.dss.lib.monolith.MonolithError
@@ -23,7 +25,7 @@ import kotlinx.coroutines.delay
 
 
 /** What one [FakeMonolithService.deleteProductVariants] call was asked. */
-data class DeleteProductVariantsCall(val shopifySubdomain: String, val productId: ShopifyProductId)
+data class DeleteProductVariantsCall(val shopifySubdomain: String, val productRef: ShopifyProductRef)
 
 /** In-memory [MonolithService] for business-logic tests (no HTTP, no mock frameworks). */
 class FakeMonolithService : MonolithService, RecordingFake {
@@ -33,6 +35,7 @@ class FakeMonolithService : MonolithService, RecordingFake {
   val upsertProductVariantsCalls: MutableList<UpsertProductVariantsRequest> = mutableListOf()
   val deleteProductVariantsCalls: MutableList<DeleteProductVariantsCall> = mutableListOf()
   val postShopifyAccessProblemCalls: MutableList<ShopifyAccessProblemRequest> = mutableListOf()
+  val postStoreUninstallCalls: MutableList<StoreUninstallRequest> = mutableListOf()
 
   /** `200` created, `409` already existed, anything else is answered as a rejection with [createOrderErrorBody]. */
   var createOrderStatus: Int = 200
@@ -71,9 +74,16 @@ class FakeMonolithService : MonolithService, RecordingFake {
   /** When true, [postShopifyAccessProblem] fails to reach the monolith at all. */
   var postShopifyAccessProblemTransportFailure: Boolean = false
 
+  /** `200` answers store `1` with [postStoreUninstallDisconnected]; anything else is a rejection with that status. */
+  var postStoreUninstallStatus: Int = 200
+  var postStoreUninstallDisconnected: Boolean = true
+
+  /** Runs while [postStoreUninstall] is in flight: what another request does before the monolith answers. */
+  var postStoreUninstallMeanwhile: () -> Unit = {}
+
   /**
-   * How long each write (create order, upsert or delete variants, an access problem report) takes once recorded: a
-   * monolith still busy when a budget ends.
+   * How long each write (create order, upsert or delete variants, an access problem report, an uninstall) takes once
+   * recorded: a monolith still busy when a budget ends.
    */
   var writeDelay: Duration = Duration.ZERO
 
@@ -119,7 +129,7 @@ class FakeMonolithService : MonolithService, RecordingFake {
       getStoreRejectionStatus != null ->
         Failure(rejected(getStoreRejectionStatus!!, """{"error":"forced fail","code":"Unauthorized","trace_id":"fake-store"}"""))
       getStoreReturnsNotFound -> Success(null)
-      else -> Success(MonolithStore(storeId = StoreId(1L), shopifyShopId = ShopifyShopId(99L), apiKey = getStoreToken))
+      else -> Success(MonolithStore(storeId = StoreId(1L), shopifyShopRef = ShopifyShopRef(99L), apiKey = getStoreToken))
     }
   }
 
@@ -132,8 +142,8 @@ class FakeMonolithService : MonolithService, RecordingFake {
     }
   }
 
-  override suspend fun deleteProductVariants(shopifySubdomain: String, productId: ShopifyProductId): MonolithResult<Int> {
-    deleteProductVariantsCalls.add(DeleteProductVariantsCall(shopifySubdomain, productId))
+  override suspend fun deleteProductVariants(shopifySubdomain: String, productRef: ShopifyProductRef): MonolithResult<Int> {
+    deleteProductVariantsCalls.add(DeleteProductVariantsCall(shopifySubdomain, productRef))
     delay(writeDelay)
     return when (deleteProductVariantsStatus) {
       200 -> Success(deleteProductVariantsDeleted)
@@ -153,6 +163,16 @@ class FakeMonolithService : MonolithService, RecordingFake {
   }
 
 
+  override suspend fun postStoreUninstall(request: StoreUninstallRequest): MonolithResult<StoreUninstallResponse> {
+    postStoreUninstallCalls.add(request)
+    postStoreUninstallMeanwhile()
+    delay(writeDelay)
+    return when (postStoreUninstallStatus) {
+      200 -> Success(StoreUninstallResponse(storeId = 1L, disconnected = postStoreUninstallDisconnected))
+      else -> Failure(rejected(postStoreUninstallStatus, """{"error":"forced fail","trace_id":"fake-uninstall"}"""))
+    }
+  }
+
   private fun rejected(status: Int, rawBody: String): MonolithError.Rejected {
     val (message, parsed) = monolithError(status, rawBody)
     return MonolithError.Rejected(status, message, parsed)
@@ -165,6 +185,7 @@ class FakeMonolithService : MonolithService, RecordingFake {
     upsertProductVariantsCalls.clear()
     deleteProductVariantsCalls.clear()
     postShopifyAccessProblemCalls.clear()
+    postStoreUninstallCalls.clear()
     createOrderStatus = 200
     createOrderErrorBody = null
     putStoreApiKeyStatus = 200
@@ -180,6 +201,9 @@ class FakeMonolithService : MonolithService, RecordingFake {
     deleteProductVariantsDeleted = 1
     postShopifyAccessProblemStatus = 200
     postShopifyAccessProblemTransportFailure = false
+    postStoreUninstallStatus = 200
+    postStoreUninstallDisconnected = true
+    postStoreUninstallMeanwhile = {}
     writeDelay = Duration.ZERO
     putStoreApiKeyDelay = Duration.ZERO
   }

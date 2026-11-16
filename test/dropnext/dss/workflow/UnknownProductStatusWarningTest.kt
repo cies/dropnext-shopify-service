@@ -20,8 +20,8 @@ class UnknownProductStatusWarningTest {
 
     val line = lines.single { "Shopify product status unknown to this build" in it }
     assert(line.startsWith("WARN "))
-    assert("product_id=101" in line)
-    assert("api_version=2026-04" in line)
+    assert("productRef=101" in line)
+    assert("apiVersion=2026-04" in line)
     assert("status=" !in line)
   }
 
@@ -49,6 +49,6 @@ class UnknownProductStatusWarningTest {
       warning.warnIfUnknown("102", unknownStatus)
     }
 
-    assert(lines.single { "Shopify product status" in it }.contains("product_id=102"))
+    assert(lines.single { "Shopify product status" in it }.contains("productRef=102"))
   }
 }

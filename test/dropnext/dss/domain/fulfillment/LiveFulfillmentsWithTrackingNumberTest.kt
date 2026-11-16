@@ -53,7 +53,10 @@ class LiveFulfillmentsWithTrackingNumberTest {
     assert(liveFulfillmentsWithTrackingNumber(order, "TRK-A ").size == 1)
   }
 
-  /** Carriers differ on whether case is significant, so a number that differs only in case is another number. */
+  /**
+   * Carriers differ on whether case is significant, so a tracking number that differs only in case is another tracking
+   * number.
+   */
   @Test
   fun `compares tracking numbers case-sensitively`() {
     val order = orderWithFulfillments(fulfillment(8000L, listOf("trk-a")))
@@ -73,7 +76,7 @@ class LiveFulfillmentsWithTrackingNumberTest {
 
   // ---------- every fulfillment, whatever its status ----------
 
-  /** A number the order has ever carried is not new to it, even after its fulfillment was canceled. */
+  /** A tracking number the order has ever carried is not new to it, even after its fulfillment was canceled. */
   @Test
   fun `the lookup over every fulfillment keeps a canceled one that carries the tracking number`() {
     val order = orderWithFulfillments(

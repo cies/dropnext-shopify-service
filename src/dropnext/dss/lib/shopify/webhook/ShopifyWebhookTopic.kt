@@ -68,6 +68,16 @@ sealed interface ShopifyWebhookTopic {
     override val includeFields = idOnlyFields
   }
 
+  /**
+   * The app was uninstalled, and Shopify revoked its token. The payload is the shop, with its owner's name, e-mail and
+   * phone: only its id and its domain are delivered, the two things the monolith is told.
+   */
+  data object AppUninstalled : ShopifyWebhookTopic {
+    override val raw = "app/uninstalled"
+    override val subscriptionTopic = WebhookSubscriptionTopic.APP_UNINSTALLED
+    override val includeFields = listOf("id", "myshopify_domain")
+  }
+
   data class Other(override val raw: String) : ShopifyWebhookTopic {
     override val subscriptionTopic: WebhookSubscriptionTopic? = null
   }
@@ -79,6 +89,7 @@ sealed interface ShopifyWebhookTopic {
       ProductsCreate,
       ProductsDelete,
       OrdersCreate,
+      AppUninstalled,
     )
 
     fun parse(header: String?): ShopifyWebhookTopic =
@@ -87,6 +98,7 @@ sealed interface ShopifyWebhookTopic {
         ProductsUpdate.raw -> ProductsUpdate
         ProductsDelete.raw -> ProductsDelete
         OrdersCreate.raw -> OrdersCreate
+        AppUninstalled.raw -> AppUninstalled
         else -> Other(v)
       }
   }

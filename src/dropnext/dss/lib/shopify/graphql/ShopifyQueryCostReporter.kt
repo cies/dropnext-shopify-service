@@ -57,7 +57,7 @@ class ShopifyQueryCostReporter(
       val budget = cost.budget
       log.info {
         "Shopify query cost operation=$operation requested=$requested actual=${cost.actual} " +
-          "available=${budget?.currentlyAvailable} maximum=${budget?.maximumAvailable} restore_rate=${budget?.restoreRate}"
+          "available=${budget?.currentlyAvailable} maximum=${budget?.maximumAvailable} restoreRate=${budget?.restoreRate}"
       }
     }
   }

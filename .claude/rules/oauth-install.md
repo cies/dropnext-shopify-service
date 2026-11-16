@@ -55,7 +55,9 @@ installs again.
   only of App Store apps. They are not subscribed (they can only be declared in the app configuration, never through
   the Admin API), a delivery would be acknowledged as an unhandled topic, and nothing in the monolith redacts the
   customer data it stores. Shopify's API Terms still bind a custom app: a merchant's data is deleted within 30 days of an
-  uninstall or of an enforceable deletion request. Nothing automates that yet.
+  uninstall or of an enforceable deletion request. An uninstall reaches the monolith (`app/uninstalled`, see
+  `.claude/rules/webhooks.md`), which disconnects the store and puts it on its admins' list of buyer data to remove;
+  the removal itself is an admin's decision there.
 - **Non-expiring offline tokens.** Expiring ones are required only of public apps.
 - **Protected customer data without review.** The order's shipping address, name, phone and email are available to a
   custom app as it is; a public app has to request those fields and pass a review.

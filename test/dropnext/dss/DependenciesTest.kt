@@ -61,7 +61,7 @@ class DependenciesTest {
           assert(webhook.status == HttpStatusCode.BadGateway)
           assert(monolithServer.requests.count { it.path == "/orders" } == 1 + WEBHOOK_MONOLITH_MAX_RETRIES)
 
-          val put = client.putJson(Paths.storesApiKey, """{"shopify_subdomain":"acme","shopify_shop_id":1,"api_key":"shpat_x"}""")
+          val put = client.putJson(Paths.storesApiKey, """{"shopify_subdomain":"acme","shopify_shop_ref":1,"api_key":"shpat_x"}""")
           assert(put.status == HttpStatusCode.BadGateway)
           assert(monolithServer.requests.count { it.path == "/stores/api-key" } == 1 + MONOLITH_MAX_RETRIES)
         }

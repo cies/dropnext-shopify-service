@@ -8,7 +8,7 @@ import dropnext.dss.domain.ShopDomain
 import dropnext.dss.domain.ShopInstallReport
 import dropnext.dss.domain.ShopifyAccessScopeReport
 import dropnext.dss.domain.ShopifyAdminToken
-import dropnext.dss.domain.ShopifyShopId
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.lib.monolith.MonolithError
 import dropnext.dss.lib.monolith.MonolithService
 import dropnext.dss.lib.monolith.logMonolithFailure
@@ -72,13 +72,13 @@ suspend fun installShop(
   tokens.remember(domain, token)
   // The MDC names the shop Shopify redirected for; the canonical domain is worth naming only where it differs.
   val canonical = domain.normalizedShopifyHost.takeIf { it != shopify.shop.normalizedShopifyHost }
-  log.info { "OAuth token cached in memory" + canonical?.let { " canonical_shop=$it" }.orEmpty() }
+  log.info { "OAuth token cached in memory" + canonical?.let { " canonicalShop=$it" }.orEmpty() }
 
   val monolithPersist = withinBudget("persist_token") {
     persistTokenToMonolith(
       monolith,
       domain,
-      identity?.shopId,
+      identity?.shopRef,
       token,
       grantedAccessScopes = accessScopes.grantedHandles,
       missingAccessScopes = accessScopes.missing.map { it.handle },
@@ -103,7 +103,7 @@ suspend fun installShop(
 
   return ShopInstallReport(
     shop = domain,
-    shopId = identity?.shopId,
+    shopRef = identity?.shopRef,
     accessScopes = accessScopes,
     monolithPersist = monolithPersist,
     productCount = productCount,
@@ -120,7 +120,7 @@ suspend fun installShop(
 suspend fun persistTokenToMonolith(
   monolith: MonolithService,
   shop: ShopDomain,
-  shopId: ShopifyShopId?,
+  shopRef: ShopifyShopRef?,
   token: ShopifyAdminToken,
   grantedAccessScopes: List<String>?,
   missingAccessScopes: List<String>?,
@@ -129,7 +129,7 @@ suspend fun persistTokenToMonolith(
     shopifySubdomain = shop.subdomainOnly,
     // Null when the identity lookup failed: the monolith keeps the id it has. Zero used to stand in for
     // this and locked a fresh store to shop id zero, so every later, real install of it was a mismatch.
-    shopifyShopId = shopId?.value,
+    shopifyShopRef = shopRef?.value,
     apiKey = token.value,
     grantedAccessScopes = grantedAccessScopes,
     missingAccessScopes = missingAccessScopes,

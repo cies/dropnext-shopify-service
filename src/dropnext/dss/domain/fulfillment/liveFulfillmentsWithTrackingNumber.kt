@@ -17,7 +17,7 @@ fun liveFulfillmentsWithTrackingNumber(order: Order, trackingNumber: String): Li
 
 /**
  * The order's fulfillments that carry [trackingNumber], whatever their status: whether the order has ever carried the
- * number. Both sides are trimmed; case is kept, because carriers differ on whether it is significant.
+ * tracking number. Both sides are trimmed; case is kept, because carriers differ on whether it is significant.
  */
 fun fulfillmentsWithTrackingNumber(order: Order, trackingNumber: String): List<Fulfillment> {
   val wanted = trackingNumber.trim()

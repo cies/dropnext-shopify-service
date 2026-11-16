@@ -17,7 +17,7 @@ class WebhookDeliveryReportTest {
   private fun report(outcome: WebhookMirrorOutcome, lagMillis: Long? = 840L) =
     WebhookDeliveryReport(
       topic = "orders/create",
-      webhookId = WEBHOOK_ID,
+      webhookRef = WEBHOOK_REF,
       lagMillis = lagMillis,
       tookMillis = 612L,
       outcome = outcome,
@@ -27,7 +27,7 @@ class WebhookDeliveryReportTest {
   fun `a mirrored delivery is an info line with the lag and the duration`() {
     val report = report(WebhookMirrorOutcome.Mirrored)
     assert(report.logLevel == WebhookDeliveryReport.LogLevel.INFO)
-    assert(report.logLine(200) == "$LINE_START outcome=mirrored lag_ms=840 took_ms=612 answered=200")
+    assert(report.logLine(200) == "$LINE_START outcome=mirrored lagMs=840 tookMs=612 answered=200")
     assert(report.toResponse("trace-1") == WebhookDeliveryResponse(outcome = "mirrored", traceId = "trace-1"))
   }
 
@@ -35,8 +35,8 @@ class WebhookDeliveryReportTest {
   fun `a skipped delivery names its reason in both renderings`() {
     val report = report(WebhookMirrorOutcome.Skipped(WebhookSkipReason.TOPIC_NOT_MIRRORED), lagMillis = null)
     assert(report.logLevel == WebhookDeliveryReport.LogLevel.INFO)
-    // No `lag_ms` at all: a delivery without a readable trigger time has no lag to report, not a zero one.
-    assert(report.logLine(200) == "$LINE_START outcome=skipped reason=topic_not_mirrored took_ms=612 answered=200")
+    // No `lagMs` at all: a delivery without a readable trigger time has no lag to report, not a zero one.
+    assert(report.logLine(200) == "$LINE_START outcome=skipped reason=topic_not_mirrored tookMs=612 answered=200")
     assert(report.toResponse(null) == WebhookDeliveryResponse(outcome = "skipped", reason = "topic_not_mirrored"))
   }
 
@@ -45,7 +45,7 @@ class WebhookDeliveryReportTest {
   fun `a skip that needs a human is an error line, one worth a look a warning, the rest information`() {
     assert(report(WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_ADMIN_TOKEN)).logLevel == WebhookDeliveryReport.LogLevel.ERROR)
     assert(report(WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_SHOP_DOMAIN)).logLevel == WebhookDeliveryReport.LogLevel.ERROR)
-    assert(report(WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_RESOURCE_ID)).logLevel == WebhookDeliveryReport.LogLevel.WARN)
+    assert(report(WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_RESOURCE_REF)).logLevel == WebhookDeliveryReport.LogLevel.WARN)
     assert(report(WebhookMirrorOutcome.Skipped(WebhookSkipReason.PRODUCT_GONE)).logLevel == WebhookDeliveryReport.LogLevel.INFO)
     assert(report(WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_MAPPABLE_LINES)).logLevel == WebhookDeliveryReport.LogLevel.INFO)
   }
@@ -56,7 +56,7 @@ class WebhookDeliveryReportTest {
     assert(report.logLevel == WebhookDeliveryReport.LogLevel.WARN)
     assert(
       report.logLine(502) ==
-        "$LINE_START outcome=failed transient=true error=monolith_transport lag_ms=840 took_ms=612 answered=502",
+        "$LINE_START outcome=failed transient=true error=monolith_transport lagMs=840 tookMs=612 answered=502",
     )
   }
 
@@ -65,7 +65,7 @@ class WebhookDeliveryReportTest {
     val refused = MonolithError.Rejected(400, "bad", MonolithErrorBody(message = "bad", code = null, monolithTraceId = null))
     val report = report(WebhookMirrorOutcome.MonolithFailed(refused))
     assert(report.logLevel == WebhookDeliveryReport.LogLevel.ERROR)
-    assert(report.logLine(200) == "$LINE_START outcome=failed transient=false error=monolith_400 lag_ms=840 took_ms=612 answered=200")
+    assert(report.logLine(200) == "$LINE_START outcome=failed transient=false error=monolith_400 lagMs=840 tookMs=612 answered=200")
     assert(report.toResponse("trace-2") == WebhookDeliveryResponse(outcome = "failed", error = "monolith_400", traceId = "trace-2"))
   }
 
@@ -93,15 +93,15 @@ class WebhookDeliveryReportTest {
     assert(unavailable.logLevel == WebhookDeliveryReport.LogLevel.WARN)
     assert(
       unavailable.logLine(502) ==
-        "$LINE_START outcome=failed transient=true error=token_unavailable lag_ms=840 took_ms=612 answered=502",
+        "$LINE_START outcome=failed transient=true error=token_unavailable lagMs=840 tookMs=612 answered=502",
     )
     assert(
       report(WebhookMirrorOutcome.TimedOut).logLine(502) ==
-        "$LINE_START outcome=failed transient=true error=timed_out lag_ms=840 took_ms=612 answered=502",
+        "$LINE_START outcome=failed transient=true error=timed_out lagMs=840 tookMs=612 answered=502",
     )
     assert(
       report(WebhookMirrorOutcome.Overloaded).logLine(502) ==
-        "$LINE_START outcome=failed transient=true error=overloaded lag_ms=840 took_ms=612 answered=502",
+        "$LINE_START outcome=failed transient=true error=overloaded lagMs=840 tookMs=612 answered=502",
     )
     assert(report(WebhookMirrorOutcome.Overloaded).logLevel == WebhookDeliveryReport.LogLevel.WARN)
   }
@@ -112,7 +112,7 @@ class WebhookDeliveryReportTest {
     assert(tooCostly.logLevel == WebhookDeliveryReport.LogLevel.ERROR)
     assert(
       tooCostly.logLine(200) ==
-        "$LINE_START outcome=failed transient=false error=shopify_graphql codes=MAX_COST_EXCEEDED lag_ms=840 took_ms=612 answered=200",
+        "$LINE_START outcome=failed transient=false error=shopify_graphql codes=MAX_COST_EXCEEDED lagMs=840 tookMs=612 answered=200",
     )
     assert(tooCostly.toResponse(null) == WebhookDeliveryResponse(outcome = "failed", error = "shopify_graphql"))
   }
@@ -126,7 +126,7 @@ class WebhookDeliveryReportTest {
     assert(
       report.logLine(502) ==
         "$LINE_START outcome=failed transient=true error=shopify_access_denied " +
-        "required_scopes=read_orders,write_merchant_managed_fulfillment_orders lag_ms=840 took_ms=612 answered=502",
+        "requiredScopes=read_orders,write_merchant_managed_fulfillment_orders lagMs=840 tookMs=612 answered=502",
     )
     assert(report.toResponse(null) == WebhookDeliveryResponse(outcome = "failed", error = "shopify_access_denied"))
   }
@@ -140,7 +140,7 @@ class WebhookDeliveryReportTest {
     assert(
       report.logLine(200) ==
         "$LINE_START outcome=failed transient=false error=shopify_access_denied " +
-        "required_scopes=read_customers lag_ms=840 took_ms=612 answered=200",
+        "requiredScopes=read_customers lagMs=840 tookMs=612 answered=200",
     )
   }
 
@@ -150,7 +150,7 @@ class WebhookDeliveryReportTest {
     val refused = MonolithError.Rejected(401, "no", MonolithErrorBody(message = null, code = null, monolithTraceId = null))
     val report = report(WebhookMirrorOutcome.MonolithFailed(refused))
     assert(report.logLevel == WebhookDeliveryReport.LogLevel.ERROR)
-    assert(report.logLine(502) == "$LINE_START outcome=failed transient=true error=monolith_401 lag_ms=840 took_ms=612 answered=502")
+    assert(report.logLine(502) == "$LINE_START outcome=failed transient=true error=monolith_401 lagMs=840 tookMs=612 answered=502")
   }
 
   @Test
@@ -158,7 +158,7 @@ class WebhookDeliveryReportTest {
     val report = report(WebhookMirrorOutcome.ShopifyFailed(ShopifyError.AccessDenied("Access denied", emptyList())))
     assert(
       report.logLine(502) ==
-        "$LINE_START outcome=failed transient=true error=shopify_access_denied lag_ms=840 took_ms=612 answered=502",
+        "$LINE_START outcome=failed transient=true error=shopify_access_denied lagMs=840 tookMs=612 answered=502",
     )
   }
 
@@ -171,15 +171,15 @@ class WebhookDeliveryReportTest {
 
   @Test
   fun `a delivery without a shop domain or a webhook id still renders`() {
-    val report = report(WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_SHOP_DOMAIN)).copy(webhookId = null)
+    val report = report(WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_SHOP_DOMAIN)).copy(webhookRef = null)
     assert(
       report.logLine(200) ==
-        "Webhook done topic=orders/create webhook_id=- outcome=skipped reason=no_shop_domain lag_ms=840 took_ms=612 answered=200",
+        "Webhook done topic=orders/create webhookRef=- outcome=skipped reason=no_shop_domain lagMs=840 tookMs=612 answered=200",
     )
   }
 }
 
-private const val WEBHOOK_ID = "b54557e4-0f2d-4d7c-8c45-8d2a5c4d6f7e"
+private const val WEBHOOK_REF = "b54557e4-0f2d-4d7c-8c45-8d2a5c4d6f7e"
 
 /** What every line of [WebhookDeliveryReportTest] opens with; each case spells out the rest, which is what it is about. */
-private const val LINE_START = "Webhook done topic=orders/create webhook_id=$WEBHOOK_ID"
+private const val LINE_START = "Webhook done topic=orders/create webhookRef=$WEBHOOK_REF"

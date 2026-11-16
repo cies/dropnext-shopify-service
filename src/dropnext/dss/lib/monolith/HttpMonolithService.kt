@@ -7,14 +7,16 @@ import dropnext.dss.contract.DeleteProductVariantsResponse
 import dropnext.dss.contract.ShopifyAccessProblemRequest
 import dropnext.dss.contract.ShopifyAccessProblemResponse
 import dropnext.dss.contract.StoreResponse
+import dropnext.dss.contract.StoreUninstallRequest
+import dropnext.dss.contract.StoreUninstallResponse
 import dropnext.dss.contract.UpdateStoreApiKeyRequest
 import dropnext.dss.contract.UpdateStoreApiKeyResponse
 import dropnext.dss.contract.UpsertProductVariantsRequest
 import dropnext.dss.contract.UpsertProductVariantsResponse
 import dropnext.dss.domain.DssToMonolithApiKey
 import dropnext.dss.domain.ShopifyAdminToken
-import dropnext.dss.domain.ShopifyProductId
-import dropnext.dss.domain.ShopifyShopId
+import dropnext.dss.domain.ShopifyProductRef
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.domain.StoreId
 import dropnext.dss.lib.json.MonolithJson
 import io.ktor.client.HttpClient
@@ -104,7 +106,7 @@ class HttpMonolithService(
       else response.decodeOk(body, StoreResponse.serializer()) { parsed ->
         MonolithStore(
           storeId = StoreId(parsed.storeId),
-          shopifyShopId = ShopifyShopId(parsed.shopifyShopId),
+          shopifyShopRef = ShopifyShopRef(parsed.shopifyShopRef),
           apiKey = parsed.apiKey?.let(::ShopifyAdminToken),
         )
       }
@@ -123,14 +125,14 @@ class HttpMonolithService(
       }
     }
 
-  override suspend fun deleteProductVariants(shopifySubdomain: String, productId: ShopifyProductId): MonolithResult<Int> =
+  override suspend fun deleteProductVariants(shopifySubdomain: String, productRef: ShopifyProductRef): MonolithResult<Int> =
     monolithCall({
       // The product goes in the query string: a body on a `DELETE` has no defined meaning, and an intermediary may
       // drop it or refuse the request.
       httpClient.delete(url(OutBoundMonolithPaths.productVariants)) {
         applyDefaults()
         parameter("shopify_subdomain", shopifySubdomain)
-        parameter("product_id", productId.value)
+        parameter("shopify_product_ref", productRef.value)
       }
     }) { response, body ->
       response.decodeOk(body, DeleteProductVariantsResponse.serializer()) { it.deleted }
@@ -147,6 +149,17 @@ class HttpMonolithService(
       }
     }) { response, body ->
       response.decodeOk(body, ShopifyAccessProblemResponse.serializer()) { it }
+    }
+
+  override suspend fun postStoreUninstall(request: StoreUninstallRequest): MonolithResult<StoreUninstallResponse> =
+    monolithCall({
+      httpClient.post(url(OutBoundMonolithPaths.storesUninstalls)) {
+        contentType(ContentType.Application.Json)
+        applyDefaults()
+        setBody(MonolithJson.encodeToString(StoreUninstallRequest.serializer(), request))
+      }
+    }) { response, body ->
+      response.decodeOk(body, StoreUninstallResponse.serializer()) { it }
     }
 }
 

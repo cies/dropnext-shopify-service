@@ -143,7 +143,7 @@ distribution" in `CLAUDE.md`.
   * `write_third_party_fulfillment_orders`: fulfilling order lines at locations a fulfillment service app manages.
   * `write_fulfillments`: adding tracking events to a fulfillment, and canceling one.
 * The install subscribes `{DSS_BASE_URL}/webhooks/shopify` to `products/create`, `products/update`,
-  `products/delete` and `orders/create`, and removes any other subscription at that address.
+  `products/delete`, `orders/create` and `app/uninstalled`, and removes any other subscription at that address.
 
 
 ### Environment variables
@@ -165,11 +165,16 @@ A value it cannot use fails the boot with a message naming the variable.
 | `DSS_ALLOW_INSECURE_MONOLITH` | no | `true` lets `MONOLITH_BASE_URL` be `http://`. Only together with `DSS_MODE=DEV`. |
 | `DSS_MODE` | no | `PROD` (default) or `DEV`. `DEV` logs one line per request (method, path, status). |
 | `LOGFLARE_SOURCE_NAME` | no | The Logflare source to ship logs to, e.g. `dropnext.dss`. Shipping needs this and `LOGFLARE_API_KEY`. |
-| `LOGFLARE_API_KEY` | no | The Logflare account key. It lives in AWS Secrets Manager (`dropnext/<env>/dss`). |
+| `LOGFLARE_API_KEY` | no | The Logflare account key. In AWS it comes from the secret, through `DROPNEXT_SECRETS_JSON`. |
 | `LOGFLARE_ENDPOINT` | no | Default `https://api.logflare.app`. |
 | `VERSION_TAG` | no | The version `/health` and the logs report. The Dockerfile bakes in the image tag `dnc` passes; a local run reads `local-dev`. |
+| `DROPNEXT_SECRETS_JSON` | no | A JSON object of variable names to string values, read as if each entry were a variable of its own. Every other source wins over an entry. Not set locally. |
 
-Secrets never go into a repository: in AWS they live in Secrets Manager (`dnc edit-secrets`).
+Secrets never go into a repository: in AWS they live in Secrets Manager (`dropnext/<env>/dss`, `dnc edit-secrets`).
+ECS injects the whole secret as the one variable `DROPNEXT_SECRETS_JSON`, and the service expands it.
+So a new secret key needs no infra change: add it to the secret and read it in `Config.from`.
+The startup log names the keys it read from the JSON, and warns about any that another source overrides.
+Locally nothing changes: the process environment and `.env` hold the values.
 
 
 ### Troubleshooting

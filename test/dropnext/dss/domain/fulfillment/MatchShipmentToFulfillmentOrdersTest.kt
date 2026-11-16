@@ -27,8 +27,8 @@ class MatchShipmentToFulfillmentOrdersTest {
 
   @Test
   fun `matches open fulfillment order line items`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 2))
-    val result = matchOneShipment(order, shipment(variantId = 101L, quantity = 1))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 2))
+    val result = matchOneShipment(order, shipment(variantRef = 101L, quantity = 1))
     assert(result == matched(301L to lineInput(401L, 1)))
   }
 
@@ -37,40 +37,40 @@ class MatchShipmentToFulfillmentOrdersTest {
     val closed = FulfillmentOrder(
       id = "gid://shopify/FulfillmentOrder/302",
       status = FulfillmentOrderStatus.CLOSED,
-      lineItems = foLineItemConnection(variantId = 101L, remaining = 2),
+      lineItems = foLineItemConnection(variantRef = 101L, remaining = 2),
     )
     val order = orderWithFulfillmentOrders(closed)
-    val result = matchOneShipment(order, shipment(variantId = 101L, quantity = 1))
+    val result = matchOneShipment(order, shipment(variantRef = 101L, quantity = 1))
     assert(result == ShipmentMatchResult.Skipped(SkipReason.NO_ROOM, listOf(ShortLine(101L, asked = 1, available = 0))))
   }
 
   /** An over-shipment is normal: the shipment stays out of Shopify, whole, and nothing is refused. */
   @Test
   fun `a line asking more than is left skips the shipment whole as no room`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 1))
-    val result = matchOneShipment(order, shipment(variantId = 101L, quantity = 2))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 1))
+    val result = matchOneShipment(order, shipment(variantRef = 101L, quantity = 2))
     assert(result == ShipmentMatchResult.Skipped(SkipReason.NO_ROOM, listOf(ShortLine(101L, asked = 2, available = 1))))
   }
 
   /** A fulfillment is a whole package: the line that would fit is not filed on its own. */
   @Test
   fun `a line not on the order skips the whole shipment, the fitting line included`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 2))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 2))
     val result = matchOneShipment(order, shipment(lines = listOf(101L to 1, 999L to 1)))
     assert(result == ShipmentMatchResult.Skipped(SkipReason.NOT_ON_ORDER, listOf(ShortLine(999L, asked = 1, available = 0))))
   }
 
   @Test
   fun `a shipment whose only variant is not on the order is skipped as not on the order`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 2))
-    val result = matchOneShipment(order, shipment(variantId = 999L, quantity = 1))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 2))
+    val result = matchOneShipment(order, shipment(variantRef = 999L, quantity = 1))
     assert((result as ShipmentMatchResult.Skipped).reason == SkipReason.NOT_ON_ORDER)
   }
 
   /** A variant the order does not have is a data problem; that it also lacks room elsewhere is the lesser news. */
   @Test
   fun `not on the order wins over no room, and every short line is named`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 2))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 2))
     val result = matchOneShipment(order, shipment(lines = listOf(101L to 3, 999L to 1)))
     assert(
       result == ShipmentMatchResult.Skipped(
@@ -83,7 +83,7 @@ class MatchShipmentToFulfillmentOrdersTest {
   /** Every fulfillment-order line belongs to a line of the order, closed ones included. */
   @Test
   fun `the variants on the order are those of its line items`() {
-    assert(variantIdsOnOrder(minimalOrder()) == setOf(101L))
+    assert(variantRefsOnOrder(minimalOrder()) == setOf(101L))
   }
 
   @Test
@@ -94,7 +94,7 @@ class MatchShipmentToFulfillmentOrdersTest {
     }
     val withoutVariant = order.lineItems.edges.single().let { edge -> edge.copy(node = edge.node.copy(variant = null)) }
     val lineItems = order.lineItems.copy(edges = listOf(unreadable, withoutVariant))
-    assert(variantIdsOnOrder(order.copy(lineItems = lineItems)).isEmpty())
+    assert(variantRefsOnOrder(order.copy(lineItems = lineItems)).isEmpty())
   }
 
   @Test
@@ -102,10 +102,10 @@ class MatchShipmentToFulfillmentOrdersTest {
     val fo = FulfillmentOrder(
       id = "gid://shopify/FulfillmentOrder/301",
       status = FulfillmentOrderStatus.IN_PROGRESS,
-      lineItems = foLineItemConnection(variantId = 101L, remaining = 2),
+      lineItems = foLineItemConnection(variantRef = 101L, remaining = 2),
     )
     val order = orderWithFulfillmentOrders(fo)
-    val result = matchOneShipment(order, shipment(variantId = 101L, quantity = 1))
+    val result = matchOneShipment(order, shipment(variantRef = 101L, quantity = 1))
     assert(result == matched(301L to lineInput(401L, 1)))
   }
 
@@ -114,12 +114,12 @@ class MatchShipmentToFulfillmentOrdersTest {
     val fo1 = FulfillmentOrder(
       id = "gid://shopify/FulfillmentOrder/301",
       status = FulfillmentOrderStatus.OPEN,
-      lineItems = foLineItemConnection(variantId = 101L, remaining = 5),
+      lineItems = foLineItemConnection(variantRef = 101L, remaining = 5),
     )
     val fo2 = FulfillmentOrder(
       id = "gid://shopify/FulfillmentOrder/302",
       status = FulfillmentOrderStatus.OPEN,
-      lineItems = foLineItemConnection(variantId = 202L, remaining = 5),
+      lineItems = foLineItemConnection(variantRef = 202L, remaining = 5),
     )
     val order = orderWithFulfillmentOrders(fo1, fo2)
     val shipment = shipment(tracking = "TRK", lines = listOf(101L to 2, 202L to 1))
@@ -131,14 +131,14 @@ class MatchShipmentToFulfillmentOrdersTest {
 
   @Test
   fun `duplicate variant rows aggregated`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 5))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 5))
     val shipment = Shipment(
       trackingNumber = "1Z999",
       trackingCompany = "UPS",
       trackingUrl = null,
       lineItems = listOf(
-        ShipmentLineItem(productVariantId = 101L, quantity = 2),
-        ShipmentLineItem(productVariantId = 101L, quantity = 1),
+        ShipmentLineItem(shopifyVariantRef = 101L, quantity = 2),
+        ShipmentLineItem(shopifyVariantRef = 101L, quantity = 1),
       ),
     )
     val normalized = normalizeShipmentLineItems(shipment)
@@ -151,17 +151,17 @@ class MatchShipmentToFulfillmentOrdersTest {
 
   @Test
   fun `a variant with nothing remaining has no room`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 0))
-    val result = matchOneShipment(order, shipment(variantId = 101L, quantity = 1))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 0))
+    val result = matchOneShipment(order, shipment(variantRef = 101L, quantity = 1))
     assert(result == ShipmentMatchResult.Skipped(SkipReason.NO_ROOM, listOf(ShortLine(101L, asked = 1, available = 0))))
   }
 
   @Test
   fun `cross-shipment allocation within limits matches every shipment`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 3))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 3))
     val shipments = listOf(
-      shipment(tracking = "TRK-1", variantId = 101L, quantity = 2),
-      shipment(tracking = "TRK-2", variantId = 101L, quantity = 1),
+      shipment(tracking = "TRK-1", variantRef = 101L, quantity = 2),
+      shipment(tracking = "TRK-2", variantRef = 101L, quantity = 1),
     )
     val result = dryRunAllShipments(order, shipments)
     assert(result == listOf(matched(301L to lineInput(401L, 2)), matched(301L to lineInput(401L, 1))))
@@ -186,9 +186,9 @@ class MatchShipmentToFulfillmentOrdersTest {
           edges = listOf(FulfillmentOrderLineItemEdge(node = unreadableLine)),
         ),
       )
-    val readableFo = openFulfillmentOrder(variantId = 101L, remaining = 5, foId = 302L, lineItemId = 402L)
+    val readableFo = openFulfillmentOrder(variantRef = 101L, remaining = 5, foId = 302L, lineItemRef = 402L)
     val order = orderWithFulfillmentOrders(unreadableFo, readableFo)
-    val result = matchOneShipment(order, shipment(variantId = 101L, quantity = 1))
+    val result = matchOneShipment(order, shipment(variantRef = 101L, quantity = 1))
     assert(result == matched(302L to lineInput(402L, 1)))
   }
 
@@ -197,15 +197,15 @@ class MatchShipmentToFulfillmentOrdersTest {
     val closedFo = FulfillmentOrder(
       id = "gid://shopify/FulfillmentOrder/301",
       status = FulfillmentOrderStatus.CLOSED,
-      lineItems = foLineItemConnection(variantId = 101L, remaining = 0),
+      lineItems = foLineItemConnection(variantRef = 101L, remaining = 0),
     )
     val openFoZero = FulfillmentOrder(
       id = "gid://shopify/FulfillmentOrder/302",
       status = FulfillmentOrderStatus.OPEN,
-      lineItems = foLineItemConnection(lineItemId = 402L, variantId = 101L, remaining = 0),
+      lineItems = foLineItemConnection(lineItemRef = 402L, variantRef = 101L, remaining = 0),
     )
     val order = orderWithFulfillmentOrders(closedFo, openFoZero)
-    val result = matchOneShipment(order, shipment(variantId = 101L, quantity = 1))
+    val result = matchOneShipment(order, shipment(variantRef = 101L, quantity = 1))
     assert((result as ShipmentMatchResult.Skipped).reason == SkipReason.NO_ROOM)
   }
 
@@ -214,39 +214,39 @@ class MatchShipmentToFulfillmentOrdersTest {
     val foLow = FulfillmentOrder(
       id = "gid://shopify/FulfillmentOrder/301",
       status = FulfillmentOrderStatus.OPEN,
-      lineItems = foLineItemConnection(lineItemId = 401L, variantId = 101L, remaining = 1),
+      lineItems = foLineItemConnection(lineItemRef = 401L, variantRef = 101L, remaining = 1),
     )
     val foHigh = FulfillmentOrder(
       id = "gid://shopify/FulfillmentOrder/302",
       status = FulfillmentOrderStatus.OPEN,
-      lineItems = foLineItemConnection(lineItemId = 402L, variantId = 101L, remaining = 5),
+      lineItems = foLineItemConnection(lineItemRef = 402L, variantRef = 101L, remaining = 5),
     )
     val order = orderWithFulfillmentOrders(foLow, foHigh)
-    val result = matchOneShipment(order, shipment(variantId = 101L, quantity = 2)) as ShipmentMatchResult.Matched
+    val result = matchOneShipment(order, shipment(variantRef = 101L, quantity = 2)) as ShipmentMatchResult.Matched
     assert(result.groups.keys.single().endsWith("302"))
   }
 
   /** The request validators refuse a non-positive quantity; one that gets past them is a bug, not a skip. */
   @Test
   fun `a non-positive quantity is a bug the request validators keep out`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 2))
-    val thrown = runCatching { matchOneShipment(order, shipment(variantId = 101L, quantity = 0)) }.exceptionOrNull()
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 2))
+    val thrown = runCatching { matchOneShipment(order, shipment(variantRef = 101L, quantity = 0)) }.exceptionOrNull()
     assert(thrown is IllegalArgumentException)
   }
 
   @Test
   fun `a shipment without lines is a bug the request validators keep out`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 2))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 2))
     val thrown = runCatching { matchOneShipment(order, shipment(lines = emptyList())) }.exceptionOrNull()
     assert(thrown is IllegalArgumentException)
   }
 
   @Test
   fun `each shipment of a payload is skipped on its own, with its own reason`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 2))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 2))
     val shipments = listOf(
       shipment(tracking = "TRK-1", lines = listOf(101L to 3)),
-      shipment(tracking = "TRK-2", variantId = 888L, quantity = 1),
+      shipment(tracking = "TRK-2", variantRef = 888L, quantity = 1),
     )
     val result = dryRunAllShipments(order, shipments)
     assert(result.map { (it as ShipmentMatchResult.Skipped).reason } == listOf(SkipReason.NO_ROOM, SkipReason.NOT_ON_ORDER))
@@ -265,7 +265,7 @@ class MatchShipmentToFulfillmentOrdersTest {
 
   @Test
   fun `a unit already planned on the line counts against what a later shipment may take`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 2))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 2))
     val planned = listOf(
       FulfillmentOrderLineItemInput(
         id = "gid://shopify/FulfillmentOrderLineItem/401",
@@ -273,9 +273,9 @@ class MatchShipmentToFulfillmentOrdersTest {
       )
     )
     val result = matchShipmentToFulfillmentOrders(
-      shipment(variantId = 101L, quantity = 2),
+      shipment(variantRef = 101L, quantity = 2),
       openFulfillmentLines(order),
-      variantIdsOnOrder(order),
+      variantRefsOnOrder(order),
       planned,
     )
     assert(result == ShipmentMatchResult.Skipped(SkipReason.NO_ROOM, listOf(ShortLine(101L, asked = 2, available = 1))))
@@ -284,10 +284,10 @@ class MatchShipmentToFulfillmentOrdersTest {
   /** A re-ship entered before the job ran: the original takes the units, the re-ship stays out of Shopify. */
   @Test
   fun `a re-ship in the same payload as the original is skipped as no room`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 2))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 2))
     val shipments = listOf(
-      shipment(tracking = "TRK-A", variantId = 101L, quantity = 2),
-      shipment(tracking = "TRK-B", variantId = 101L, quantity = 2),
+      shipment(tracking = "TRK-A", variantRef = 101L, quantity = 2),
+      shipment(tracking = "TRK-B", variantRef = 101L, quantity = 2),
     )
     val result = dryRunAllShipments(order, shipments)
     assert(result.first() == matched(301L to lineInput(401L, 2)))
@@ -296,10 +296,10 @@ class MatchShipmentToFulfillmentOrdersTest {
 
   @Test
   fun `a unit an earlier shipment of the payload claimed leaves a later one without room`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 1))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 1))
     val shipments = listOf(
-      shipment(tracking = "TRK-1", variantId = 101L, quantity = 1),
-      shipment(tracking = "TRK-2", variantId = 101L, quantity = 1),
+      shipment(tracking = "TRK-1", variantRef = 101L, quantity = 1),
+      shipment(tracking = "TRK-2", variantRef = 101L, quantity = 1),
     )
     val result = dryRunAllShipments(order, shipments)
     assert((result.last() as ShipmentMatchResult.Skipped).reason == SkipReason.NO_ROOM)
@@ -307,10 +307,10 @@ class MatchShipmentToFulfillmentOrdersTest {
 
   @Test
   fun `a small shipment after a skipped big one still gets the room that is left`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 1))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 1))
     val shipments = listOf(
-      shipment(tracking = "TRK-B", variantId = 101L, quantity = 2),
-      shipment(tracking = "TRK-C", variantId = 101L, quantity = 1),
+      shipment(tracking = "TRK-B", variantRef = 101L, quantity = 2),
+      shipment(tracking = "TRK-C", variantRef = 101L, quantity = 1),
     )
     val result = dryRunAllShipments(order, shipments)
     assert(result.first() is ShipmentMatchResult.Skipped)
@@ -320,10 +320,10 @@ class MatchShipmentToFulfillmentOrdersTest {
   /** The line that would have fit is not claimed by a shipment that is skipped for another line. */
   @Test
   fun `a skipped shipment claims nothing, not even the lines that fit`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 1))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 1))
     val shipments = listOf(
       shipment(tracking = "TRK-B", lines = listOf(101L to 1, 999L to 1)),
-      shipment(tracking = "TRK-C", variantId = 101L, quantity = 1),
+      shipment(tracking = "TRK-C", variantRef = 101L, quantity = 1),
     )
     val result = dryRunAllShipments(order, shipments)
     assert(result.last() == matched(301L to lineInput(401L, 1)))
@@ -338,10 +338,10 @@ class MatchShipmentToFulfillmentOrdersTest {
   @Test
   fun `a quantity larger than any single open line is spread over the lines that cover it together`() {
     val order = orderWithFulfillmentOrders(
-      openFulfillmentOrder(variantId = 101L, remaining = 1, foId = 301L, lineItemId = 401L),
-      openFulfillmentOrder(variantId = 101L, remaining = 1, foId = 302L, lineItemId = 402L),
+      openFulfillmentOrder(variantRef = 101L, remaining = 1, foId = 301L, lineItemRef = 401L),
+      openFulfillmentOrder(variantRef = 101L, remaining = 1, foId = 302L, lineItemRef = 402L),
     )
-    val result = matchOneShipment(order, shipment(variantId = 101L, quantity = 2))
+    val result = matchOneShipment(order, shipment(variantRef = 101L, quantity = 2))
     assert(result == matched(301L to lineInput(401L, 1), 302L to lineInput(402L, 1)))
   }
 
@@ -349,11 +349,11 @@ class MatchShipmentToFulfillmentOrdersTest {
   @Test
   fun `a spread takes all of the line with the most left before the next, the first in Graphql order on a tie`() {
     val order = orderWithFulfillmentOrders(
-      openFulfillmentOrder(variantId = 101L, remaining = 2, foId = 301L, lineItemId = 401L),
-      openFulfillmentOrder(variantId = 101L, remaining = 3, foId = 302L, lineItemId = 402L),
-      openFulfillmentOrder(variantId = 101L, remaining = 2, foId = 303L, lineItemId = 403L),
+      openFulfillmentOrder(variantRef = 101L, remaining = 2, foId = 301L, lineItemRef = 401L),
+      openFulfillmentOrder(variantRef = 101L, remaining = 3, foId = 302L, lineItemRef = 402L),
+      openFulfillmentOrder(variantRef = 101L, remaining = 2, foId = 303L, lineItemRef = 403L),
     )
-    val ok = matchOneShipment(order, shipment(variantId = 101L, quantity = 4)) as ShipmentMatchResult.Matched
+    val ok = matchOneShipment(order, shipment(variantRef = 101L, quantity = 4)) as ShipmentMatchResult.Matched
     assert(
       ok.groups.values.flatten().map { it.id to it.quantity } == listOf(
         "gid://shopify/FulfillmentOrderLineItem/402" to 3,
@@ -365,22 +365,22 @@ class MatchShipmentToFulfillmentOrdersTest {
   @Test
   fun `a quantity above what the variant's open lines have left together is short by that total`() {
     val order = orderWithFulfillmentOrders(
-      openFulfillmentOrder(variantId = 101L, remaining = 1, foId = 301L, lineItemId = 401L),
-      openFulfillmentOrder(variantId = 101L, remaining = 1, foId = 302L, lineItemId = 402L),
+      openFulfillmentOrder(variantRef = 101L, remaining = 1, foId = 301L, lineItemRef = 401L),
+      openFulfillmentOrder(variantRef = 101L, remaining = 1, foId = 302L, lineItemRef = 402L),
     )
-    val result = matchOneShipment(order, shipment(variantId = 101L, quantity = 3))
+    val result = matchOneShipment(order, shipment(variantRef = 101L, quantity = 3))
     assert(result == ShipmentMatchResult.Skipped(SkipReason.NO_ROOM, listOf(ShortLine(101L, asked = 3, available = 2))))
   }
 
   @Test
   fun `units a spread claimed count against a later shipment of the payload`() {
     val order = orderWithFulfillmentOrders(
-      openFulfillmentOrder(variantId = 101L, remaining = 1, foId = 301L, lineItemId = 401L),
-      openFulfillmentOrder(variantId = 101L, remaining = 1, foId = 302L, lineItemId = 402L),
+      openFulfillmentOrder(variantRef = 101L, remaining = 1, foId = 301L, lineItemRef = 401L),
+      openFulfillmentOrder(variantRef = 101L, remaining = 1, foId = 302L, lineItemRef = 402L),
     )
     val shipments = listOf(
-      shipment(tracking = "TRK-1", variantId = 101L, quantity = 2),
-      shipment(tracking = "TRK-2", variantId = 101L, quantity = 1),
+      shipment(tracking = "TRK-1", variantRef = 101L, quantity = 2),
+      shipment(tracking = "TRK-2", variantRef = 101L, quantity = 1),
     )
     val result = dryRunAllShipments(order, shipments)
     assert(result.last() == ShipmentMatchResult.Skipped(SkipReason.NO_ROOM, listOf(ShortLine(101L, asked = 1, available = 0))))
@@ -412,7 +412,7 @@ class MatchShipmentToFulfillmentOrdersTest {
         ),
       ),
     )
-    val result = matchOneShipment(orderWithFulfillmentOrders(fulfillmentOrder), shipment(variantId = 101L, quantity = 3))
+    val result = matchOneShipment(orderWithFulfillmentOrders(fulfillmentOrder), shipment(variantRef = 101L, quantity = 3))
     assert(result == matched(301L to lineInput(402L, 3)))
   }
 
@@ -438,7 +438,7 @@ class MatchShipmentToFulfillmentOrdersTest {
         )
       ),
     )
-    val result = matchOneShipment(orderWithFulfillmentOrders(fulfillmentOrder), shipment(variantId = 999L, quantity = 1))
+    val result = matchOneShipment(orderWithFulfillmentOrders(fulfillmentOrder), shipment(variantRef = 999L, quantity = 1))
     assert((result as ShipmentMatchResult.Skipped).reason == SkipReason.NOT_ON_ORDER)
   }
 
@@ -446,9 +446,9 @@ class MatchShipmentToFulfillmentOrdersTest {
 
   @Test
   fun `a shipment whose tracking number is on a live fulfillment is already fulfilled and plans nothing`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 1))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 1))
       .copy(fulfillments = listOf(fulfillment(8000L, listOf("TRK-A"))))
-    val result = dryRunAllShipments(order, listOf(shipment(tracking = "TRK-A", variantId = 101L, quantity = 1)))
+    val result = dryRunAllShipments(order, listOf(shipment(tracking = "TRK-A", variantRef = 101L, quantity = 1)))
     val alreadyFulfilled = result.single() as ShipmentMatchResult.AlreadyFulfilled
     assert(alreadyFulfilled.fulfillments.map { it.id } == listOf("gid://shopify/Fulfillment/8000"))
   }
@@ -456,11 +456,11 @@ class MatchShipmentToFulfillmentOrdersTest {
   /** The re-send the monolith makes after a partial failure: the shipment already synced must not take the unit the next one needs. */
   @Test
   fun `a shipment skipped by its tracking number claims no quantity from a later shipment of the payload`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 1))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 1))
       .copy(fulfillments = listOf(fulfillment(8000L, listOf("TRK-A"))))
     val shipments = listOf(
-      shipment(tracking = "TRK-A", variantId = 101L, quantity = 1),
-      shipment(tracking = "TRK-B", variantId = 101L, quantity = 1),
+      shipment(tracking = "TRK-A", variantRef = 101L, quantity = 1),
+      shipment(tracking = "TRK-B", variantRef = 101L, quantity = 1),
     )
     val result = dryRunAllShipments(order, shipments)
     assert(result.last() == matched(301L to lineInput(401L, 1)))
@@ -468,22 +468,22 @@ class MatchShipmentToFulfillmentOrdersTest {
 
   @Test
   fun `a shipment on a live fulfillment is already fulfilled rather than short of room`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 1))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 1))
       .copy(fulfillments = listOf(fulfillment(8000L, listOf("TRK-A"))))
-    val result = dryRunAllShipments(order, listOf(shipment(tracking = "TRK-A", variantId = 101L, quantity = 2)))
+    val result = dryRunAllShipments(order, listOf(shipment(tracking = "TRK-A", variantRef = 101L, quantity = 2)))
     assert(result.single() is ShipmentMatchResult.AlreadyFulfilled)
   }
 
   @Test
   fun `a shipment whose tracking number is only on a canceled fulfillment is matched like a new one`() {
-    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantId = 101L, remaining = 1))
+    val order = orderWithFulfillmentOrders(openFulfillmentOrder(variantRef = 101L, remaining = 1))
       .copy(fulfillments = listOf(fulfillment(8000L, listOf("TRK-A"), status = FulfillmentStatus.CANCELLED)))
-    val result = dryRunAllShipments(order, listOf(shipment(tracking = "TRK-A", variantId = 101L, quantity = 1)))
+    val result = dryRunAllShipments(order, listOf(shipment(tracking = "TRK-A", variantRef = 101L, quantity = 1)))
     assert(result.single() == matched(301L to lineInput(401L, 1)))
   }
 
-  private fun lineInput(lineItemId: Long, quantity: Int): FulfillmentOrderLineItemInput =
-    FulfillmentOrderLineItemInput(id = "gid://shopify/FulfillmentOrderLineItem/$lineItemId", quantity = quantity)
+  private fun lineInput(lineItemRef: Long, quantity: Int): FulfillmentOrderLineItemInput =
+    FulfillmentOrderLineItemInput(id = "gid://shopify/FulfillmentOrderLineItem/$lineItemRef", quantity = quantity)
 
   /** A match whose groups are the given fulfillment order ids with one planned line each, in the order given. */
   private fun matched(vararg groups: Pair<Long, FulfillmentOrderLineItemInput>): ShipmentMatchResult.Matched =
@@ -491,5 +491,5 @@ class MatchShipmentToFulfillmentOrdersTest {
 
   /** One shipment against an order with nothing planned before it; production goes through `dryRunAllShipments`. */
   private fun matchOneShipment(order: Order, shipment: Shipment): ShipmentMatchResult =
-    matchShipmentToFulfillmentOrders(shipment, openFulfillmentLines(order), variantIdsOnOrder(order), emptyList())
+    matchShipmentToFulfillmentOrders(shipment, openFulfillmentLines(order), variantRefsOnOrder(order), emptyList())
 }

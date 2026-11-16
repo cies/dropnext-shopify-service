@@ -13,7 +13,7 @@ import dropnext.graphql.generated.getorderfordss.Fulfillment
  */
 data class ShipmentPlan(
   val mutations: List<ShopifyMutation>,
-  /** The shipments whose number is already on a live fulfillment of the order: a re-send, not a new package. */
+  /** The shipments whose tracking number is already on a live fulfillment of the order: a re-send, not a new package. */
   val alreadyFulfilledShipments: List<AlreadyFulfilledShipment>,
   /** The shipments that do not fit whole, so no fulfillment is created for them. */
   val skippedShipments: List<SkippedShipment>,

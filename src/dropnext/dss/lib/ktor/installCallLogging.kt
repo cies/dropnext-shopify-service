@@ -2,9 +2,9 @@ package dropnext.dss.lib.ktor
 
 import dropnext.dss.lib.slf4j.METHOD_MDC_KEY
 import dropnext.dss.lib.slf4j.ROUTE_MDC_KEY
+import dropnext.dss.lib.slf4j.SHOPIFY_WEBHOOK_REF_MDC_KEY
 import dropnext.dss.lib.slf4j.TOPIC_MDC_KEY
 import dropnext.dss.lib.slf4j.TRACE_ID_MDC_KEY
-import dropnext.dss.lib.slf4j.WEBHOOK_ID_MDC_KEY
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
 import io.ktor.server.plugins.callid.callIdMdc
@@ -41,7 +41,7 @@ fun Application.installCallLogging(enabled: Boolean) {
     // until the handler has checked the HMAC, and land on every line of the call, so they are capped like an adopted
     // trace id; a real topic or webhook id is far shorter.
     mdc(TOPIC_MDC_KEY) { call -> call.request.headers["X-Shopify-Topic"]?.take(MAX_TRACE_ID_LENGTH) }
-    mdc(WEBHOOK_ID_MDC_KEY) { call -> call.request.headers["X-Shopify-Webhook-Id"]?.take(MAX_TRACE_ID_LENGTH) }
+    mdc(SHOPIFY_WEBHOOK_REF_MDC_KEY) { call -> call.request.headers["X-Shopify-Webhook-Id"]?.take(MAX_TRACE_ID_LENGTH) }
     filter { enabled }
     format { call ->
       val status = call.response.status()?.value?.toString() ?: "no-status"

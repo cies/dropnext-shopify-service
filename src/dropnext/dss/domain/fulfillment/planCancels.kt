@@ -7,14 +7,14 @@ import dropnext.graphql.generated.getorderfordss.Order
 
 /** Why a live fulfillment under a retired tracking number is canceled. */
 enum class CancelReason {
-  /** No live shipment has the number any more. */
+  /** No live shipment has the tracking number any more. */
   RETIRED,
 
-  /** A live shipment has the number, with another content: the fulfillment holds the package as it was. */
+  /** A live shipment has the tracking number, with another content: the fulfillment holds the package as it was. */
   CONTENT_CHANGED,
 }
 
-/** [trackingNumber] is the retired number the cancel is for, trimmed. */
+/** [trackingNumber] is the retired tracking number the cancel is for, trimmed. */
 data class PlannedCancel(
   val fulfillment: Fulfillment,
   val trackingNumber: String,
@@ -22,7 +22,7 @@ data class PlannedCancel(
 )
 
 /**
- * A fulfillment kept although its content is outdated: the live shipment with its number would not fit after the
+ * A fulfillment kept although its content is outdated: the live shipment with its tracking number would not fit after the
  * run's cancels, and a package with an outdated content in Shopify is better than one gone from it.
  */
 data class KeptStaleFulfillment(
@@ -31,19 +31,22 @@ data class KeptStaleFulfillment(
   val shortLines: List<ShortLine>,
 )
 
-/** Why a fulfillment under a retired number is kept although its content matches no shipment. */
+/** Why a fulfillment under a retired tracking number is kept although its content matches no shipment. */
 enum class KeptSharedReason {
-  /** It also carries the number of a live shipment that was never retired, whose package it may well hold. */
+  /** It also carries the tracking number of a live shipment that was never retired, whose package it may well hold. */
   CARRIES_LIVE_TRACKING_NUMBER,
 
-  /** Two live shipments took over a number it carries: which of them it should hold is not for this service to guess. */
+  /**
+   * Two live shipments took over a tracking number it carries:
+   * which of them it should hold is not for this service to guess.
+   */
   CARRIES_TWO_REUSED_TRACKING_NUMBERS,
 }
 
 /**
- * A fulfillment kept although it carries a retired number, because canceling it would take a package away that
+ * A fulfillment kept although it carries a retired tracking number, because canceling it would take a package away that
  * something else may need. Only a fulfillment made by hand carries two tracking numbers, so a human decides what
- * should become of it; the shipments under its numbers are reported as fulfilled by it.
+ * should become of it; the shipments under its tracking numbers are reported as fulfilled by it.
  */
 data class KeptSharedFulfillment(
   val fulfillment: Fulfillment,
@@ -53,7 +56,7 @@ data class KeptSharedFulfillment(
 )
 
 /**
- * What [planCancels] decided for the live fulfillments under retired numbers.
+ * What [planCancels] decided for the live fulfillments under retired tracking numbers.
  * A fulfillment kept because it matches its live shipment is not listed.
  */
 data class CancelPlan(
@@ -63,17 +66,19 @@ data class CancelPlan(
 )
 
 /**
- * The live fulfillments whose content [planCancels] needs: those that carry a retired number a live shipment has too.
- * When there is one of those, also those that carry a retired number no live shipment has, because their cancel gives
- * back room a replacing shipment may need. A run without a reused number loads no content at all.
+ * The live fulfillments whose content [planCancels] needs:
+ * those that carry a retired tracking number a live shipment has too.
+ * When there is one of those, also those that carry a retired tracking number no live shipment has,
+ * because their cancel gives back room a replacing shipment may need. A run without a reused tracking number loads no
+ * content at all.
  */
 fun fulfillmentsToCompare(
   order: Order,
   shipments: List<Shipment>,
   retiredTrackingNumbers: List<String>,
 ): List<Fulfillment> {
-  val liveNumbers = shipments.map { it.trackingNumber.trim() }.toSet()
-  val (reused, gone) = retiredTrackingNumbers.map { it.trim() }.distinct().partition { it in liveNumbers }
+  val liveTrackingNumbers = shipments.map { it.trackingNumber.trim() }.toSet()
+  val (reused, gone) = retiredTrackingNumbers.map { it.trim() }.distinct().partition { it in liveTrackingNumbers }
   val compared = reused.flatMap { liveFulfillmentsWithTrackingNumber(order, it) }
   if (compared.isEmpty()) return emptyList()
   return (compared + gone.flatMap { liveFulfillmentsWithTrackingNumber(order, it) }).distinctBy { it.id }
@@ -82,12 +87,12 @@ fun fulfillmentsToCompare(
 /**
  * Decides which live fulfillments under [retiredTrackingNumbers] to cancel, against the order as first loaded.
  *
- * A live fulfillment that carries a retired number is canceled, unless a live shipment with one of its numbers has
- * exactly its content, or two live shipments took one of its numbers over.
+ * A live fulfillment that carries a retired tracking number is canceled, unless a live shipment with one of its tracking
+ * numbers has exactly its content, or two live shipments took one of its tracking numbers over.
  * [contents] is keyed by fulfillment gid; a fulfillment missing from it has unknown content, which matches nothing and
  * gives back no room, so it is replaced only when its shipment fits the room the order already has.
- * A fulfillment in [uncancelableFulfillmentIds] is one this run cannot cancel — Shopify no longer has it, or refused
- * its cancel — so it is neither planned nor counted as room, and it stays in the way of its number.
+ * A fulfillment in [uncancelableFulfillmentRefs] is one this run cannot cancel — Shopify no longer has it, or refused
+ * its cancel — so it is neither planned nor counted as room, and it stays in the way of its tracking number.
  *
  * A content-changed cancel is kept only if its live shipment fits whole into the room of [order] plus what the planned
  * cancels give back.
@@ -104,22 +109,22 @@ fun planCancels(
   shipments: List<Shipment>,
   retiredTrackingNumbers: List<String>,
   contents: Map<String, PackageContent>,
-  uncancelableFulfillmentIds: Set<String> = emptySet(),
+  uncancelableFulfillmentRefs: Set<String> = emptySet(),
 ): CancelPlan {
-  val shipmentsByNumber = shipments.associateBy { it.trackingNumber.trim() }
-  val retiredNumbers = retiredTrackingNumbers.map { it.trim() }.distinct()
-  val unretiredLiveNumbers = shipmentsByNumber.keys - retiredNumbers.toSet()
-  val fulfillments = retiredNumbers
+  val shipmentsByTrackingNumber = shipments.associateBy { it.trackingNumber.trim() }
+  val trimmedRetiredTrackingNumbers = retiredTrackingNumbers.map { it.trim() }.distinct()
+  val unretiredLiveTrackingNumbers = shipmentsByTrackingNumber.keys - trimmedRetiredTrackingNumbers.toSet()
+  val fulfillments = trimmedRetiredTrackingNumbers
     .flatMap { liveFulfillmentsWithTrackingNumber(order, it) }
     .distinctBy { it.id }
-    .filterNot { it.id in uncancelableFulfillmentIds }
+    .filterNot { it.id in uncancelableFulfillmentRefs }
 
   val cancels = mutableListOf<PlannedCancel>()
   val keptShared = mutableListOf<KeptSharedFulfillment>()
   fulfillments.forEach { fulfillment ->
     val carried = fulfillment.trackingNumbers()
-    val retiredCarried = retiredNumbers.filter { it in carried }
-    val sharedWith = carried.filter { it in unretiredLiveNumbers }.distinct()
+    val retiredCarried = trimmedRetiredTrackingNumbers.filter { it in carried }
+    val sharedWith = carried.filter { it in unretiredLiveTrackingNumbers }.distinct()
     if (sharedWith.isNotEmpty()) {
       keptShared += KeptSharedFulfillment(
         fulfillment = fulfillment,
@@ -131,8 +136,8 @@ fun planCancels(
     }
 
     val content = contents[fulfillment.id] ?: PackageContent.Unknown
-    val reusedCarried = retiredCarried.filter { it in shipmentsByNumber }
-    val matches = reusedCarried.any { content.isSameAs(packageContentOf(shipmentsByNumber.getValue(it))) }
+    val reusedCarried = retiredCarried.filter { it in shipmentsByTrackingNumber }
+    val matches = reusedCarried.any { content.isSameAs(packageContentOf(shipmentsByTrackingNumber.getValue(it))) }
     when {
       reusedCarried.size > 1 -> keptShared += KeptSharedFulfillment(
         fulfillment = fulfillment,
@@ -146,7 +151,7 @@ fun planCancels(
     }
   }
 
-  // A fulfillment this run cannot cancel is left out on purpose: it stays live and still holds its number, so its
+  // A fulfillment this run cannot cancel is left out on purpose: it stays live and still holds its tracking number, so its
   // shipment is blocked rather than waiting for room.
   val fitting = keepCancelsWhoseShipmentFits(order, shipments, cancels, contents)
   return CancelPlan(fitting.cancels, fitting.keptStale, keptShared)
@@ -158,7 +163,8 @@ private data class FitCheck(val cancels: List<PlannedCancel>, val keptStale: Lis
  * Drops the content-changed cancel of a shipment that would not fit after the cancels, one at a time, since dropping
  * one shrinks the room the others count on and takes its own shipment out of the demand.
  *
- * The demand is every live shipment that Shopify has carried under its number and has no fulfillment left to hold it:
+ * The demand is every live shipment that Shopify has carried under its tracking number and has no fulfillment left to hold
+ * it:
  * the replacing shipments of this run, and the ones whose fulfillment was canceled before it (by an earlier run of this
  * design, or by the merchant). Those are the shipments the create plan plans first, so counting them here is what keeps
  * a cancel from freeing room that another shipment will take. A shipment Shopify has never carried is not counted: it
@@ -174,19 +180,19 @@ private fun keepCancelsWhoseShipmentFits(
   contents: Map<String, PackageContent>,
 ): FitCheck {
   val openRoom = openFulfillmentLines(order).mapValues { (_, lines) -> lines.sumOf { it.line.remainingQuantity } }
-  val variantsOnOrder = variantIdsOnOrder(order)
+  val variantsOnOrder = variantRefsOnOrder(order)
   var cancels = plannedCancels
   val keptStale = mutableListOf<KeptStaleFulfillment>()
   while (true) {
     val room = openRoom.toMutableMap()
     cancels.forEach { cancel ->
       val content = contents[cancel.fulfillment.id] as? PackageContent.Known ?: return@forEach
-      content.quantityByVariantId.forEach { (variantId, quantity) -> room.merge(variantId, quantity, Int::plus) }
+      content.quantityByVariantRef.forEach { (variantRef, quantity) -> room.merge(variantRef, quantity, Int::plus) }
     }
 
-    val goingIds = cancels.map { it.fulfillment.id }.toSet()
+    val goingRefs = cancels.map { it.fulfillment.id }.toSet()
     val dropped = shipments
-      .filter { shipmentNeedsRoom(order, it, goingIds) }
+      .filter { shipmentNeedsRoom(order, it, goingRefs) }
       .firstNotNullOfOrNull { shipment -> claimRoomOrDrop(shipment, room, variantsOnOrder, cancels) }
       ?: return FitCheck(cancels, keptStale)
 
@@ -208,26 +214,26 @@ private fun claimRoomOrDrop(
   variantsOnOrder: Set<Long>,
   cancels: List<PlannedCancel>,
 ): DroppedCancels? {
-  val content = packageContentOf(shipment).quantityByVariantId
-  val shortLines = content.mapNotNull { (variantId, quantity) ->
-    val available = if (variantId in variantsOnOrder) room[variantId] ?: 0 else 0
-    if (quantity > available) ShortLine(variantId, quantity, available) else null
+  val content = packageContentOf(shipment).quantityByVariantRef
+  val shortLines = content.mapNotNull { (variantRef, quantity) ->
+    val available = if (variantRef in variantsOnOrder) room[variantRef] ?: 0 else 0
+    if (quantity > available) ShortLine(variantRef, quantity, available) else null
   }
   if (shortLines.isEmpty()) {
-    content.forEach { (variantId, quantity) -> room.merge(variantId, -quantity, Int::plus) }
+    content.forEach { (variantRef, quantity) -> room.merge(variantRef, -quantity, Int::plus) }
     return null
   }
-  val number = shipment.trackingNumber.trim()
-  val ownCancels = cancels.filter { it.reason == CancelReason.CONTENT_CHANGED && it.trackingNumber == number }
+  val trackingNumber = shipment.trackingNumber.trim()
+  val ownCancels = cancels.filter { it.reason == CancelReason.CONTENT_CHANGED && it.trackingNumber == trackingNumber }
   return ownCancels.takeIf { it.isNotEmpty() }?.let { DroppedCancels(it, shortLines) }
 }
 
 /**
- * Whether Shopify has carried [shipment]'s number and has no fulfillment left that holds it: every live fulfillment
- * under the number is being canceled by this run.
+ * Whether Shopify has carried [shipment]'s tracking number and has no fulfillment left that holds it: every live fulfillment
+ * under the tracking number is being canceled by this run.
  */
-private fun shipmentNeedsRoom(order: Order, shipment: Shipment, goingFulfillmentIds: Set<String>): Boolean {
-  val number = shipment.trackingNumber
-  if (fulfillmentsWithTrackingNumber(order, number).isEmpty()) return false
-  return liveFulfillmentsWithTrackingNumber(order, number).all { it.id in goingFulfillmentIds }
+private fun shipmentNeedsRoom(order: Order, shipment: Shipment, goingFulfillmentRefs: Set<String>): Boolean {
+  val trackingNumber = shipment.trackingNumber
+  if (fulfillmentsWithTrackingNumber(order, trackingNumber).isEmpty()) return false
+  return liveFulfillmentsWithTrackingNumber(order, trackingNumber).all { it.id in goingFulfillmentRefs }
 }

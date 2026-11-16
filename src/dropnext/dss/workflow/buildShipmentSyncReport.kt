@@ -6,7 +6,7 @@ import dropnext.dss.domain.FulfillmentCancellationStatus
 import dropnext.dss.domain.ShipmentSync
 import dropnext.dss.domain.ShipmentSyncReport
 import dropnext.dss.domain.ShipmentSyncStatus
-import dropnext.dss.domain.ShopifyFulfillmentId
+import dropnext.dss.domain.ShopifyFulfillmentRef
 import dropnext.dss.lib.shopify.legacyIdFromGid
 import dropnext.graphql.generated.getorderfordss.Fulfillment
 
@@ -34,16 +34,16 @@ fun buildShipmentSyncReport(
 
   val shipmentSyncs = shipments.map { shipment ->
     val tracking = shipment.trackingNumber
-    val status = alreadyFulfilled[tracking]?.let { ShipmentSyncStatus.AlreadyFulfilled(it.firstFulfillmentId()) }
+    val status = alreadyFulfilled[tracking]?.let { ShipmentSyncStatus.AlreadyFulfilled(it.firstFulfillmentRef()) }
       ?: skipped[tracking]?.let { ShipmentSyncStatus.Skipped(it.reason) }
-      ?: blocked[tracking]?.let { ShipmentSyncStatus.Blocked(it.fulfillment.fulfillmentId()) }
+      ?: blocked[tracking]?.let { ShipmentSyncStatus.Blocked(it.fulfillment.fulfillmentRef()) }
       ?: creates[tracking]?.let { createStatus(effects[it], failed = it == stoppedAt) }
       ?: error("the shipments plan has no decision for tracking number $tracking")
     ShipmentSync(tracking, status)
   }
   val cancellations = cancels.map { cancel ->
     val status = cancelStatus(effects[cancel], failed = cancel == stoppedAt)
-    FulfillmentCancellation(cancel.trackingNumber, cancel.fulfillmentId, status)
+    FulfillmentCancellation(cancel.trackingNumber, cancel.fulfillmentRef, status)
   }
   val notifiedCount = effected.effects.count { it is MutationEffect.Created && it.mutation.notifyCustomer }
   return ShipmentSyncReport(shipmentSyncs, cancellations, notifiedCount)
@@ -64,7 +64,7 @@ fun notAttemptedShipmentSyncReport(
 }
 
 private fun createStatus(effect: MutationEffect?, failed: Boolean): ShipmentSyncStatus = when {
-  effect is MutationEffect.Created -> ShipmentSyncStatus.Created(effect.fulfillmentId)
+  effect is MutationEffect.Created -> ShipmentSyncStatus.Created(effect.fulfillmentRef)
   effect is MutationEffect.Refused -> ShipmentSyncStatus.Refused(effect.messages)
   failed -> ShipmentSyncStatus.Failed
   else -> ShipmentSyncStatus.NotAttempted
@@ -77,8 +77,8 @@ private fun cancelStatus(effect: MutationEffect?, failed: Boolean): FulfillmentC
   else -> FulfillmentCancellationStatus.NotAttempted
 }
 
-/** Two live fulfillments with one number are a duplicate made by hand; the report names the first. */
-private fun AlreadyFulfilledShipment.firstFulfillmentId(): ShopifyFulfillmentId? =
-  fulfillments.firstNotNullOfOrNull { it.fulfillmentId() }
+/** Two live fulfillments with one tracking number are a duplicate made by hand; the report names the first. */
+private fun AlreadyFulfilledShipment.firstFulfillmentRef(): ShopifyFulfillmentRef? =
+  fulfillments.firstNotNullOfOrNull { it.fulfillmentRef() }
 
-private fun Fulfillment.fulfillmentId(): ShopifyFulfillmentId? = legacyIdFromGid(id)?.let(::ShopifyFulfillmentId)
+private fun Fulfillment.fulfillmentRef(): ShopifyFulfillmentRef? = legacyIdFromGid(id)?.let(::ShopifyFulfillmentRef)

@@ -12,30 +12,30 @@ import dropnext.dss.contract.TrackingUpdateRequest
  * the same object.
  */
 internal fun shipment(
-  variantId: Long = 101L,
+  variantRef: Long = 101L,
   quantity: Int = 1,
   tracking: String = "1Z999",
   trackingCompany: String? = "UPS",
   trackingUrl: String? = null,
-  /** Overrides [variantId] and [quantity] for a parcel that carries more than one variant. */
-  lines: List<Pair<Long, Int>> = listOf(variantId to quantity),
+  /** Overrides [variantRef] and [quantity] for a parcel that carries more than one variant. */
+  lines: List<Pair<Long, Int>> = listOf(variantRef to quantity),
 ): Shipment =
   Shipment(
     trackingNumber = tracking,
     trackingCompany = trackingCompany,
     trackingUrl = trackingUrl,
-    lineItems = lines.map { (id, qty) -> ShipmentLineItem(productVariantId = id, quantity = qty) },
+    lineItems = lines.map { (id, qty) -> ShipmentLineItem(shopifyVariantRef = id, quantity = qty) },
   )
 
 /** The sync endpoint's body for order 1001 of the acme shop; one per suite, for the reason [shipment] gives. */
 internal fun syncRequest(
   shipments: List<Shipment> = listOf(shipment()),
-  shopifyOrderId: Long = 1001L,
+  shopifyOrderRef: Long = 1001L,
   retiredTrackingNumbers: List<String>? = null,
 ): SyncShipmentsWithFulfillmentsRequest =
   SyncShipmentsWithFulfillmentsRequest(
     shopifySubdomain = "acme",
-    shopifyOrderId = shopifyOrderId,
+    shopifyOrderRef = shopifyOrderRef,
     shipments = shipments,
     retiredTrackingNumbers = retiredTrackingNumbers,
   )
@@ -46,11 +46,11 @@ internal fun trackingUpdateRequest(
   status: String = "in_transit",
   happenedAt: String = "2026-04-02T08:30:00Z",
   message: String? = null,
-  shopifyOrderId: Long = 1001L,
+  shopifyOrderRef: Long = 1001L,
 ): TrackingUpdateRequest =
   TrackingUpdateRequest(
     shopifySubdomain = "acme",
-    shopifyOrderId = shopifyOrderId,
+    shopifyOrderRef = shopifyOrderRef,
     trackingNumber = trackingNumber,
     status = status,
     happenedAt = happenedAt,

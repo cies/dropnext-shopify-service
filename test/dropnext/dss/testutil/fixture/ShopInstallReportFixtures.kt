@@ -7,7 +7,7 @@ import dropnext.dss.domain.ShopDomain
 import dropnext.dss.domain.ShopInstallReport
 import dropnext.dss.domain.ShopifyAccessScope
 import dropnext.dss.domain.ShopifyAccessScopeReport
-import dropnext.dss.domain.ShopifyShopId
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.domain.StoreId
 import dropnext.dss.domain.WebhookRegistrationReport
 import dropnext.dss.domain.WebhookTopicRegistration
@@ -23,12 +23,12 @@ internal fun shopInstallReport(
   obsolete: List<ObsoleteWebhookSubscription> = emptyList(),
   productCount: ProductCount? = ProductCount(count = 3, isExact = true),
   grantedScopeHandles: List<String> = EVERY_SCOPE_HANDLE,
-  shopId: ShopifyShopId? = ShopifyShopId(9988L),
+  shopRef: ShopifyShopRef? = ShopifyShopRef(9988L),
   webhookCallbackUrl: String = "https://dss.test/webhooks/shopify",
 ): ShopInstallReport =
   ShopInstallReport(
     shop = shop,
-    shopId = shopId,
+    shopRef = shopRef,
     accessScopes = ShopifyAccessScopeReport.from(grantedScopeHandles),
     monolithPersist = monolithPersist,
     productCount = productCount,

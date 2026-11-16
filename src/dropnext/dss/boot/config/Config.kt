@@ -42,8 +42,11 @@ data class Config(
     get() = dssBaseUrl.trimEnd('/') + oauthRedirectPath
 
   companion object {
-    /** The process environment, with a local `.env` file layered over it when present. */
-    fun fromEnv(dotEnv: Map<String, String> = emptyMap()): Config = from(System.getenv() + dotEnv)
+    /**
+     * The process environment with a local `.env` file over it, and both over the entries of [SECRETS_JSON_VARIABLE].
+     * `main` builds the [Config] from it, and logs the secret key names once the Logflare appender is attached.
+     */
+    fun readEnv(dotEnv: Map<String, String> = emptyMap()): LayeredEnv = layerSecretsJson(System.getenv() + dotEnv)
 
     /**
      * Builds the configuration from [env] and fails loud on anything missing or still a placeholder:

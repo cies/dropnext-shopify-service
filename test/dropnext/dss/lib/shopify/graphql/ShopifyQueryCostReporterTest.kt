@@ -62,7 +62,7 @@ class ShopifyQueryCostReporterTest {
     val samples = lines.filter { it.startsWith("INFO Shopify query cost ") }
     assert(samples.size == 4)
     assert(samples.count { "operation=GetProductById" in it } == 3)
-    assert("requested=50 actual=104 available=640.0 maximum=1000.0 restore_rate=50.0" in samples[0])
+    assert("requested=50 actual=104 available=640.0 maximum=1000.0 restoreRate=50.0" in samples[0])
   }
 
   @Test

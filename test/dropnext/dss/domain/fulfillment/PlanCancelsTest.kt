@@ -20,14 +20,14 @@ class PlanCancelsTest {
   /** An order for [X] and [Y] whose fulfillment orders have [openX] and [openY] left, carrying [fulfillments]. */
   private fun order(vararg fulfillments: Fulfillment, openX: Int = 0, openY: Int = 0): Order =
     orderWithFulfillmentOrders(
-      openFulfillmentOrder(X, openX, foId = 301L, lineItemId = 401L, status = openStatus(openX)),
-      openFulfillmentOrder(Y, openY, foId = 302L, lineItemId = 402L, status = openStatus(openY)),
+      openFulfillmentOrder(X, openX, foId = 301L, lineItemRef = 401L, status = openStatus(openX)),
+      openFulfillmentOrder(Y, openY, foId = 302L, lineItemRef = 402L, status = openStatus(openY)),
     ).copy(fulfillments = fulfillments.toList())
 
   private fun openStatus(open: Int) = if (open > 0) FulfillmentOrderStatus.OPEN else FulfillmentOrderStatus.CLOSED
 
   private fun shipment(trackingNumber: String, vararg lines: Pair<Long, Int>) =
-    Shipment(trackingNumber, trackingCompany = null, trackingUrl = null, lineItems = lines.map { (variantId, quantity) -> ShipmentLineItem(variantId, quantity) })
+    Shipment(trackingNumber, trackingCompany = null, trackingUrl = null, lineItems = lines.map { (variantRef, quantity) -> ShipmentLineItem(variantRef, quantity) })
 
   private fun content(vararg lines: Pair<Long, Int>) = PackageContent.Known(mapOf(*lines))
 
@@ -39,7 +39,7 @@ class PlanCancelsTest {
   // ---------- which fulfillments are decided ----------
 
   @Test
-  fun `a fulfillment under a retired number no live shipment has is canceled`() {
+  fun `a fulfillment under a retired tracking number no live shipment has is canceled`() {
     val plan = planCancels(order(f1), shipments = emptyList(), retiredTrackingNumbers = listOf("T1"), contents = emptyMap())
 
     assert(plan.canceled() == listOf(f1.id to CancelReason.RETIRED))
@@ -69,7 +69,7 @@ class PlanCancelsTest {
   }
 
   @Test
-  fun `a retired number only on a canceled fulfillment, or on none, plans nothing`() {
+  fun `a retired tracking number only on a canceled fulfillment, or on none, plans nothing`() {
     val canceled = fulfillment(8001L, listOf("T1"), status = FulfillmentStatus.CANCELLED)
 
     val plan = planCancels(order(canceled), listOf(shipment("T3", X to 1)), listOf("T1", "T2"), emptyMap())
@@ -78,7 +78,7 @@ class PlanCancelsTest {
   }
 
   @Test
-  fun `two live fulfillments under one retired number are each decided on their own`() {
+  fun `two live fulfillments under one retired tracking number are each decided on their own`() {
     val first = fulfillment(8001L, listOf("T1"))
     val second = fulfillment(8002L, listOf("T1"))
 
@@ -89,7 +89,7 @@ class PlanCancelsTest {
 
   /** The shipment is in Shopify through the matching one, so the other is canceled without asking for room. */
   @Test
-  fun `of two live fulfillments under a reused number the one with other content is canceled`() {
+  fun `of two live fulfillments under a reused tracking number the one with other content is canceled`() {
     val matching = fulfillment(8001L, listOf("T1"))
     val stale = fulfillment(8002L, listOf("T1"))
     val b = shipment("T1", X to 2)
@@ -102,7 +102,7 @@ class PlanCancelsTest {
   }
 
   @Test
-  fun `a fulfillment that also carries the number of an unretired live shipment is kept`() {
+  fun `a fulfillment that also carries the tracking number of an unretired live shipment is kept`() {
     val shared = fulfillment(8001L, listOf("T1", " T3 "))
     val d = shipment("T3", X to 1)
 
@@ -114,7 +114,7 @@ class PlanCancelsTest {
   }
 
   @Test
-  fun `a fulfillment under two retired numbers is decided once, and kept when one of them matches`() {
+  fun `a fulfillment under two retired tracking numbers is decided once, and kept when one of them matches`() {
     val both = fulfillment(8001L, listOf("T2", "T1"))
     val b = shipment("T1", X to 1)
 
@@ -124,7 +124,7 @@ class PlanCancelsTest {
   }
 
   @Test
-  fun `retired numbers are compared trimmed`() {
+  fun `retired tracking numbers are compared trimmed`() {
     val plan = planCancels(order(fulfillment(8001L, listOf(" T1"))), emptyList(), listOf("T1 "), emptyMap())
 
     assert(plan.cancels.single().trackingNumber == "T1")
@@ -142,9 +142,9 @@ class PlanCancelsTest {
     assert(plan.keptStale == listOf(KeptStaleFulfillment(f1, "T1", listOf(ShortLine(X, asked = 2, available = 1)))))
   }
 
-  /** Only a fulfillment made by hand carries two numbers; canceling it would guess which package it holds. */
+  /** Only a fulfillment made by hand carries two tracking numbers; canceling it would guess which package it holds. */
   @Test
-  fun `a fulfillment under two numbers that live shipments took over is kept and reported`() {
+  fun `a fulfillment under two tracking numbers that live shipments took over is kept and reported`() {
     val both = fulfillment(8001L, listOf("T1", "T2"))
     val b1 = shipment("T1", X to 1)
     val b2 = shipment("T2", Y to 1)
@@ -232,7 +232,7 @@ class PlanCancelsTest {
   // ---------- which contents are loaded ----------
 
   @Test
-  fun `only a run that reuses a retired number loads contents`() {
+  fun `only a run that reuses a retired tracking number loads contents`() {
     val gone = fulfillment(8003L, listOf("T3"))
     val canceled = fulfillment(8004L, listOf("T1"), status = FulfillmentStatus.CANCELLED)
     val b = shipment("T1", X to 1)

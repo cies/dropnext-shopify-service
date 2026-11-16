@@ -213,7 +213,7 @@ private fun FlowContent.supportLink() {
 
 /** What the page showed before it addressed the merchant, kept for whoever reads it to support them. */
 private fun FlowContent.renderReport(report: ShopInstallReport) {
-  p { +"Shop: ${report.shop.normalizedShopifyHost} (id ${report.shopId?.value ?: "unknown"})" }
+  p { +"Shop: ${report.shop.normalizedShopifyHost} (id ${report.shopRef?.value ?: "unknown"})" }
   renderAccessScopes(report.accessScopes)
   renderMonolithPersistBlock(report.monolithPersist)
   p { +"Products in the shop: ${report.productCount?.let(::describeProductCount) ?: "unknown (lookup failed)"}" }

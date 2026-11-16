@@ -3,7 +3,7 @@ package dropnext.dss.workflow
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.contract.CreateShopifyOrderRequest
-import dropnext.dss.domain.ShopifyOrderId
+import dropnext.dss.domain.ShopifyOrderRef
 import dropnext.dss.lib.monolith.CreateOrderOutcome
 import dropnext.dss.lib.monolith.MonolithResult
 import dropnext.dss.lib.monolith.MonolithService
@@ -29,9 +29,9 @@ suspend fun syncShopifyOrderToMonolith(
   webhookTopic: String,
 ): WebhookMirrorOutcome {
   // The gid is what the webhook named and what Shopify is asked for, so it is what the monolith keys the order by.
-  val orderId = legacyIdFromGid(orderGid)?.let(::ShopifyOrderId) ?: run {
+  val orderRef = legacyIdFromGid(orderGid)?.let(::ShopifyOrderRef) ?: run {
     log.warn { "Webhook $webhookTopic: the order gid carries no numeric id orderGid=$orderGid" }
-    return WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_RESOURCE_ID)
+    return WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_RESOURCE_REF)
   }
   val order = when (val loaded = shopify.orderForDss(orderGid)) {
     is Failure -> {
@@ -40,12 +40,12 @@ suspend fun syncShopifyOrderToMonolith(
     }
     is Success -> loaded.value
   }
-  log.info { "Webhook order loaded id=${order.id} name=${order.name}" }
-  val mapping = mapOrderForMonolith(shopify.shop.subdomainOnly, orderId, order)
+  log.info { "Webhook order loaded orderGid=${order.id} name=${order.name}" }
+  val mapping = mapOrderForMonolith(shopify.shop.subdomainOnly, orderRef, order)
   val req = mapping.request
   mapping.omittedLineItems.forEach { omitted ->
-    val line = "Webhook $webhookTopic: omitted line item ${omitted.lineItemId} " +
-      "reason=${omitted.reason.name.lowercase()} shopifyOrderId=${req.shopifyOrderId}"
+    val line = "Webhook $webhookTopic: omitted line item ${omitted.lineItemRef} " +
+      "reason=${omitted.reason.name.lowercase()} shopifyOrderRef=${req.shopifyOrderRef}"
     // A tip or a custom line is the normal shape of an order; the other reasons are Shopify data we did not expect.
     if (omitted.reason == OrderLineItemOmission.NO_VARIANT) log.info { line } else log.warn { line }
   }
@@ -74,15 +74,14 @@ suspend fun postMappedOrderToMonolith(
       val detail = if (result.value == CreateOrderOutcome.AlreadyExisted) " (order already existed — duplicate webhook)" else ""
       log.info {
         "Monolith create order accepted$detail topic=$webhookTopic " +
-          "shopifyOrderId=${req.shopifyOrderId} lines=${req.lineItems.size}"
+          "shopifyOrderRef=${req.shopifyOrderRef} lines=${req.lineItems.size}"
       }
     }
 
     is Failure -> logMonolithFailure(
       operation = "postCreateOrder",
       error = result.reason,
-      extra = "topic=$webhookTopic shopifyOrderId=${req.shopifyOrderId} lines=${req.lineItems.size} " +
-        "fulfillmentStatus=${req.fulfillmentStatus}",
+      extra = "topic=$webhookTopic shopifyOrderRef=${req.shopifyOrderRef} lines=${req.lineItems.size}",
     )
   }
   return result

@@ -1,5 +1,6 @@
 package dropnext.dss.lib.shopify.token
 
+import dropnext.dss.domain.ShopDomain
 import dropnext.dss.domain.ShopifyAdminToken
 import dropnext.dss.testutil.fixture.ACME_SHOP
 import dropnext.dss.testutil.fixture.OTHER_SHOP
@@ -112,6 +113,20 @@ class InMemoryShopTokenStoreTest {
     assert(store.cached(ACME_SHOP) == null)
     assert(store.resolve(ACME_SHOP) == ShopLookup.Found(ShopifyAdminToken("shpat_fresh")))
     assert(fallbackCalls == 1)
+  }
+
+  /** An uninstall revokes every token of the shop: none may stay, whichever it is. */
+  @Test
+  fun `forgetAll drops every token of the shop and none of another shop's`() {
+    val other = ShopDomain.parse("other.myshopify.com")!!
+    val store = InMemoryShopTokenStore(
+      mapOf(ACME_SHOP to ShopifyAdminToken("shpat_any"), other to ShopifyAdminToken("shpat_other")),
+    )
+
+    store.forgetAll(ACME_SHOP)
+
+    assert(store.cached(ACME_SHOP) == null)
+    assert(store.cached(other) == ShopifyAdminToken("shpat_other"))
   }
 
   /** The `401` of a request that started out with the old token arrives after a reinstall remembered a new one. */

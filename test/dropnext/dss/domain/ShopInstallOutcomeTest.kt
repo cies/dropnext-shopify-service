@@ -96,7 +96,7 @@ class ShopInstallOutcomeTest {
   /** The install did not depend on the count or the shop id lookup, so their failure leaves it connected. */
   @Test
   fun `a failed product count and shop id lookup leave the install connected`() {
-    assert(shopInstallReport(productCount = null, shopId = null).outcome() == ShopInstallOutcome.Connected)
+    assert(shopInstallReport(productCount = null, shopRef = null).outcome() == ShopInstallOutcome.Connected)
   }
 
   /** The registration reports and handles what points elsewhere or is no longer handled. */

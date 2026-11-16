@@ -5,9 +5,10 @@ import kotlinx.coroutines.withContext
 import org.slf4j.MDC
 
 
-// The MDC keys that this service logs under.
-// Shared with the monolith (spelled `snake_case`, like `trace_id`),
-// so a Logflare query on any of them returns the lines of both services: never rename one side only.
+// The MDC keys that this service logs under, each a Logflare field, spelled `snake_case`.
+// `trace_id` is the one value shared with the monolith, which logs ours under the same key:
+// a Logflare query on it returns both services' lines of one unit of work, so never rename it on one side only.
+// `route` and `method` are spelled as the monolith's keys of the same name; the others are this service's own.
 
 /** The MDC key `logback.xml` prints; `installCallLogging` fills it per request through Ktor's `callIdMdc`. */
 const val TRACE_ID_MDC_KEY = "trace_id"
@@ -19,9 +20,12 @@ const val SHOP_MDC_KEY = "shop"
 const val ROUTE_MDC_KEY = "route"
 const val METHOD_MDC_KEY = "method"
 
-/** Shopify's `X-Shopify-Topic` and `X-Shopify-Webhook-Id` as sent (cut to the trace id's length cap), on every line of a webhook delivery. */
+/**
+ * Shopify's `X-Shopify-Topic` and `X-Shopify-Webhook-Id` as sent (cut to the trace id's length cap), on every line of a
+ * webhook delivery. The webhook ref is spelled as the monolith's contract key for it, `shopify_webhook_ref`.
+ */
 const val TOPIC_MDC_KEY = "topic"
-const val WEBHOOK_ID_MDC_KEY = "webhook_id"
+const val SHOPIFY_WEBHOOK_REF_MDC_KEY = "shopify_webhook_ref"
 
 /**
  * The current request's trace id, or `null` outside a request.

@@ -95,7 +95,7 @@ class InstallMonolithWebhookAuthTest {
   }
 
   private suspend fun HttpClient.putStoreApiKey(authorization: String?): HttpResponse =
-    putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopId = 1L)) {
+    putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_x", shopifyShopRef = 1L)) {
       authorization?.let { header("Authorization", it) }
     }
 }

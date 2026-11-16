@@ -19,10 +19,10 @@ data class MonolithErrorBody(
 ) {
   fun formatForLog(): String {
     val parts = mutableListOf<String>()
-    monolithTraceId?.let { parts += "monolith_trace_id=$it" }
+    monolithTraceId?.let { parts += "monolithTraceId=$it" }
     code?.let { parts += "code=$it" }
     message?.let { parts += "message=${it.take(200)}" }
-    return if (parts.isEmpty()) "monolith_error=unknown" else parts.joinToString(" ")
+    return if (parts.isEmpty()) "monolithError=unknown" else parts.joinToString(" ")
   }
 }
 

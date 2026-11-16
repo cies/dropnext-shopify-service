@@ -4,6 +4,8 @@ import ch.qos.logback.classic.Logger as LogbackLogger
 import ch.qos.logback.classic.LoggerContext
 import dropnext.dss.boot.config.Config
 import dropnext.dss.boot.config.DssMode
+import dropnext.dss.boot.config.LayeredEnv
+import dropnext.dss.boot.config.SECRETS_JSON_VARIABLE
 import dropnext.dss.boot.config.readDotEnvFile
 import dropnext.dss.lib.logflare.LogflareAppender
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -20,9 +22,11 @@ private val log = KotlinLogging.logger {}
 
 fun main() {
   // The `.env` file overrides the process environment; it only exists in local development.
-  val config = Config.fromEnv(readDotEnvFile(File(".env")))
+  val env = Config.readEnv(readDotEnvFile(File(".env")))
+  val config = Config.from(env.variables)
   val logflareAppender = attachLogflareAppender(config)
   logConfigSummary(config)
+  logSecretsJsonKeys(env)
 
   // Ktor registers the JVM shutdown hook itself.
   // On SIGTERM the engine drains in-flight requests for the grace period,
@@ -100,5 +104,18 @@ private fun logConfigSummary(config: Config) {
   log.info {
     "[logging] Mode: ${config.mode}, Logflare shipping: ${if (config.logflareEnabled) "on" else "off (stdout only)"}, " +
       "per-request call logging: ${if (config.mode == DssMode.DEV) "on" else "off"}."
+  }
+}
+
+/** Names only: the values are the secrets. */
+private fun logSecretsJsonKeys(env: LayeredEnv) {
+  val keys = env.secretsJsonKeys ?: return
+  log.info { "[config] Config read from $SECRETS_JSON_VARIABLE: keys=${keys.joinToString(",")}" }
+  val overriddenKeys = env.overriddenSecretsJsonKeys
+  if (overriddenKeys.isEmpty()) return
+  // A key set in both places is likely a leftover in the secret, and the reviewed value is the one that counts.
+  log.warn {
+    "[config] $SECRETS_JSON_VARIABLE entries ignored, as the env vars or .env set them too: " +
+      "keys=${overriddenKeys.joinToString(",")}"
   }
 }

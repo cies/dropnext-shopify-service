@@ -14,9 +14,9 @@ import dropnext.dss.contract.UpdateStoreApiKeyRequest
 import dropnext.dss.contract.UpdateStoreApiKeyResponse
 import dropnext.dss.domain.MonolithPersistOutcome
 import dropnext.dss.domain.ShopifyAdminToken
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.domain.ShopifyRateBudget
-import dropnext.dss.domain.ShopifyShopId
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.lib.ktor.DssError
 import dropnext.dss.lib.ktor.inWholeSecondsRoundedUp
 import dropnext.dss.lib.ktor.respondContract
@@ -112,7 +112,7 @@ class MonolithWebhookHandlers(
         is Success ->
           call.respondContract(
             TrackingUpdateResponse.serializer(),
-            TrackingUpdateResponse(fulfillmentEventId = synced.value.value),
+            TrackingUpdateResponse(shopifyFulfillmentEventRef = synced.value.value),
           )
 
         is Failure -> {
@@ -142,8 +142,8 @@ class MonolithWebhookHandlers(
           ShopCatalogResponse(
             products = catalog.value.products.map {
               ShopCatalogProduct(
-                productId = it.productId.value,
-                productVariantIds = it.productVariantIds.map { variantId -> variantId.value },
+                shopifyProductRef = it.productRef.value,
+                shopifyVariantRefs = it.productVariantRefs.map { variantRef -> variantRef.value },
               )
             },
             productCount = catalog.value.products.size,
@@ -169,12 +169,12 @@ class MonolithWebhookHandlers(
     val shop = call.shopDomainOrRespond(request.shopifySubdomain, "shopify_subdomain") ?: return
     withMdcEntries(SHOP_MDC_KEY to shop.normalizedShopifyHost) {
       val shopify = call.shopifyServiceOrRespond(shopifyGraphqlServiceFactory, shop) ?: return@withMdcEntries
-      val productIds = request.shopifyProductIds.map(::ShopifyProductId)
+      val productRefs = request.shopifyProductRefs.map(::ShopifyProductRef)
       val reportProblem: suspend (ShopifyError) -> Unit = { error ->
         val reportBudget = arrived.reportBudgetWithin(FETCH_PRODUCTS_BUDGET)
         reportShopifyAccessProblem(monolithService, shop, error, "products/fetch", clock.instant(), reportBudget)
       }
-      val fetched = fetchShopifyProducts(shopify, productIds, unknownProductStatusWarning, pause = shopifyReadPause)
+      val fetched = fetchShopifyProducts(shopify, productRefs, unknownProductStatusWarning, pause = shopifyReadPause)
       when (fetched) {
         is Success -> {
           // The products it loaded are the answer, but what stopped it before the rest is news all the same.
@@ -183,9 +183,9 @@ class MonolithWebhookHandlers(
             FetchProductsResponse.serializer(),
             FetchProductsResponse(
               productVariants = fetched.value.productVariants,
-              missingProductIds = fetched.value.missingProductIds.map { it.value },
+              missingShopifyProductRefs = fetched.value.missingProductRefs.map { it.value },
               nextRequestAfterSeconds = fetched.value.nextRequestAfter.inWholeSecondsRoundedUp(),
-              unfetchedProductIds = fetched.value.unfetchedProductIds.map { it.value },
+              unfetchedShopifyProductRefs = fetched.value.unfetchedProductRefs.map { it.value },
             )
           )
         }
@@ -208,7 +208,7 @@ class MonolithWebhookHandlers(
     val shop = call.shopDomainOrRespond(request.shopifySubdomain, "shopify_subdomain") ?: return
     withMdcEntries(SHOP_MDC_KEY to shop.normalizedShopifyHost) {
       val token = ShopifyAdminToken(request.apiKey)
-      val shopId = request.shopifyShopId?.let(::ShopifyShopId)
+      val shopRef = request.shopifyShopRef?.let(::ShopifyShopRef)
 
       shopTokens.remember(shop, token)
       log.info { "PUT stores/api-key: token cached in memory" }
@@ -217,7 +217,7 @@ class MonolithWebhookHandlers(
       val persisted = persistTokenToMonolith(
         monolithService,
         shop,
-        shopId,
+        shopRef,
         token,
         grantedAccessScopes = request.grantedAccessScopes,
         missingAccessScopes = request.missingAccessScopes,

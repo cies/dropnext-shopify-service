@@ -13,7 +13,7 @@ fun validateUpdateStoreApiKeyRequest(request: UpdateStoreApiKeyRequest): Request
   if (request.shopifySubdomain.isBlank()) errors += "shopify_subdomain is required"
   if (request.apiKey.isBlank()) errors += "api_key is required"
   // Null means "not known"; zero was the old way of saying that and now marks a caller that was not updated.
-  val shopId = request.shopifyShopId
-  if (shopId != null && shopId <= 0L) errors += "invalid shopify_shop_id: must be positive or null"
+  val shopRef = request.shopifyShopRef
+  if (shopRef != null && shopRef <= 0L) errors += "invalid shopify_shop_ref: must be positive or null"
   return errors.toRequestValidation()
 }

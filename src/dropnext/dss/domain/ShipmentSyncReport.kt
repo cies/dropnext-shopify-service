@@ -22,8 +22,8 @@ data class ShipmentSyncReport(
   val refusedCount: Int get() = shipments.count { it.status is ShipmentSyncStatus.Refused }
   val canceledCount: Int get() = cancellations.count { it.status is FulfillmentCancellationStatus.Canceled }
   val cancelRefusedCount: Int get() = cancellations.count { it.status is FulfillmentCancellationStatus.Refused }
-  val createdFulfillmentIds: List<ShopifyFulfillmentId>
-    get() = shipments.mapNotNull { (it.status as? ShipmentSyncStatus.Created)?.fulfillmentId }
+  val createdFulfillmentRefs: List<ShopifyFulfillmentRef>
+    get() = shipments.mapNotNull { (it.status as? ShipmentSyncStatus.Created)?.fulfillmentRef }
 }
 
 /** [trackingNumber] is exactly as the request spelled it: the monolith finds its shipment by that string. */
@@ -34,31 +34,33 @@ data class ShipmentSync(val trackingNumber: String, val status: ShipmentSyncStat
  * always do; the ids this run created come from Shopify's answer and are never `null`.
  */
 sealed interface ShipmentSyncStatus {
-  data class Created(val fulfillmentId: ShopifyFulfillmentId) : ShipmentSyncStatus
+  data class Created(val fulfillmentRef: ShopifyFulfillmentRef) : ShipmentSyncStatus
 
   /** A live fulfillment carries the tracking number already: a re-send, not a new package. */
-  data class AlreadyFulfilled(val fulfillmentId: ShopifyFulfillmentId?) : ShipmentSyncStatus
+  data class AlreadyFulfilled(val fulfillmentRef: ShopifyFulfillmentRef?) : ShipmentSyncStatus
 
   /** The shipment does not fit the order whole, so nothing was created for it. */
   data class Skipped(val reason: SkipReason) : ShipmentSyncStatus
 
   /** The tracking number is on a stale fulfillment that was not canceled, so nothing was created under it. */
-  data class Blocked(val fulfillmentId: ShopifyFulfillmentId?) : ShipmentSyncStatus
+  data class Blocked(val fulfillmentRef: ShopifyFulfillmentRef?) : ShipmentSyncStatus
 
   /** Shopify refused the create; [messages] are its user errors, for the log only. */
   data class Refused(val messages: List<String>) : ShipmentSyncStatus
 
-  /** The run stopped on this shipment's create. Shopify may have created it anyway: a retry finds it by its number. */
+  /**
+   * The run stopped on this shipment's create. Shopify may have created it anyway: a retry finds it by its tracking number.
+   */
   data object Failed : ShipmentSyncStatus
 
   /** The run stopped before this shipment was created or classified. */
   data object NotAttempted : ShipmentSyncStatus
 }
 
-/** [trackingNumber] is the retired number whose retirement made the fulfillment stale, trimmed. */
+/** [trackingNumber] is the retired tracking number whose retirement made the fulfillment stale, trimmed. */
 data class FulfillmentCancellation(
   val trackingNumber: String,
-  val fulfillmentId: ShopifyFulfillmentId,
+  val fulfillmentRef: ShopifyFulfillmentRef,
   val status: FulfillmentCancellationStatus,
 )
 

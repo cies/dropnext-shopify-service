@@ -3,7 +3,7 @@ package dropnext.dss.workflow
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.contract.ProductVariantItem
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlService
 import dropnext.dss.lib.shopify.graphql.ShopifyResult
@@ -42,8 +42,8 @@ const val FETCH_PAGE_RETRIES: Int = 2
  */
 data class FetchedShopifyProducts(
   val productVariants: List<ProductVariantItem>,
-  val missingProductIds: List<ShopifyProductId>,
-  val unfetchedProductIds: List<ShopifyProductId>,
+  val missingProductRefs: List<ShopifyProductRef>,
+  val unfetchedProductRefs: List<ShopifyProductRef>,
   val nextRequestAfter: Duration,
   val stoppedBy: ShopifyError? = null,
 )
@@ -56,10 +56,10 @@ data class FetchedShopifyProducts(
  * bucket rather than draining it under the shop's live webhooks, and asks again for a page that failed in a way a retry
  * can fix. A product is answered only once all its pages are in, so a product is never answered short of variants the
  * monolith would then prune. A product Shopify no longer has is not a failure: it comes back under
- * [FetchedShopifyProducts.missingProductIds], and the caller soft-deletes the variants it holds under that id.
+ * [FetchedShopifyProducts.missingProductRefs], and the caller soft-deletes the variants it holds under that id.
  *
  * **It stops early rather than throw work away.** When a product fails, or the deadline passes, the products already
- * answered are the answer and the rest come back under [FetchedShopifyProducts.unfetchedProductIds], for the monolith to
+ * answered are the answer and the rest come back under [FetchedShopifyProducts.unfetchedProductRefs], for the monolith to
  * ask for again after [FetchedShopifyProducts.nextRequestAfter]. Only a fetch that answered no product at all fails, so
  * the caller hears why: a throttle, a revoked token, a product this service cannot load.
  *
@@ -67,7 +67,7 @@ data class FetchedShopifyProducts(
  */
 suspend fun fetchShopifyProducts(
   shopify: ShopifyGraphqlService,
-  productIds: List<ShopifyProductId>,
+  productRefs: List<ShopifyProductRef>,
   statusWarning: UnknownProductStatusWarning,
   deadline: Duration = FETCH_PRODUCTS_BUDGET,
   budgetFloor: Double = CATALOG_BUDGET_FLOOR,
@@ -76,21 +76,21 @@ suspend fun fetchShopifyProducts(
 ): ShopifyResult<FetchedShopifyProducts> {
   // A repeated id is one product and one Shopify load; answering its variants twice would have the monolith upsert
   // them twice for no gain.
-  val distinctIds = productIds.distinct()
+  val distinctRefs = productRefs.distinct()
   val pacer = ShopifyReadPacer(budgetFloor, pageRetries, pause)
   val fetch = ProductFetch(shopify, pacer, statusWarning)
-  val finished = withTimeoutOrNull(deadline) { fetch.run(distinctIds) } != null
-  val timedOut = if (finished) null else ShopifyError.TimedOut("fetching ${distinctIds.size} products", deadline)
+  val finished = withTimeoutOrNull(deadline) { fetch.run(distinctRefs) } != null
+  val timedOut = if (finished) null else ShopifyError.TimedOut("fetching ${distinctRefs.size} products", deadline)
   val stop = fetch.failure ?: timedOut
-  val unfetched = distinctIds.filter { it !in fetch.answered }
+  val unfetched = distinctRefs.filter { it !in fetch.answered }
 
-  val summary = "asked=${distinctIds.size} variants=${fetch.variantItems.size} missing=${fetch.missing.size} " +
-    "unfetched=${unfetched.size} waited_ms=${pacer.waited.inWholeMilliseconds}"
+  val summary = "asked=${distinctRefs.size} variants=${fetch.variantItems.size} missing=${fetch.missing.size} " +
+    "unfetched=${unfetched.size} waitedMs=${pacer.waited.inWholeMilliseconds}"
   if (stop == null) {
     log.info { "Fetch products done: $summary" }
   } else {
     val outcome = if (fetch.answered.isEmpty()) "failed" else "stopped early"
-    val line = "Fetch products $outcome: $summary stopped_at=${unfetched.firstOrNull()} " +
+    val line = "Fetch products $outcome: $summary stoppedAt=${unfetched.firstOrNull()} " +
       "error=${stop.errorLabel}: ${stop.message}"
     // A revoked token, a missing scope, a product with more variants than we load: someone has to act.
     if (stop.needsHumanAction) log.error { line } else log.warn { line }
@@ -103,8 +103,8 @@ suspend fun fetchShopifyProducts(
   return Success(
     FetchedShopifyProducts(
       productVariants = fetch.variantItems.toList(),
-      missingProductIds = fetch.missing.toList(),
-      unfetchedProductIds = unfetched,
+      missingProductRefs = fetch.missing.toList(),
+      unfetchedProductRefs = unfetched,
       nextRequestAfter = nextRequestAfter,
       stoppedBy = stop,
     )
@@ -121,16 +121,16 @@ private class ProductFetch(
   private val statusWarning: UnknownProductStatusWarning,
 ) {
   val variantItems = mutableListOf<ProductVariantItem>()
-  val missing = mutableListOf<ShopifyProductId>()
-  val answered = mutableSetOf<ShopifyProductId>()
+  val missing = mutableListOf<ShopifyProductRef>()
+  val answered = mutableSetOf<ShopifyProductRef>()
 
   /** Why the fetch stopped before the last product, or `null` when it did not. */
   var failure: ShopifyError? = null
     private set
 
-  suspend fun run(productIds: List<ShopifyProductId>) {
-    productIds.forEach { productId ->
-      when (val loaded = loadShopifyProduct(shopify, productGid(productId), pacer = pacer)) {
+  suspend fun run(productRefs: List<ShopifyProductRef>) {
+    productRefs.forEach { productRef ->
+      when (val loaded = loadShopifyProduct(shopify, productGid(productRef), pacer = pacer)) {
         is Failure -> {
           failure = loaded.reason
           return
@@ -138,13 +138,13 @@ private class ProductFetch(
         is Success -> {
           val shopProduct = loaded.value
           if (shopProduct == null) {
-            missing.add(productId)
+            missing.add(productRef)
           } else {
             val mapping = mapProductForMonolith(shopProduct.product, shopProduct.shopCurrencyCode)
             statusWarning.warnIfUnknown(shopProduct.product.legacyResourceId, mapping)
             variantItems.addAll(mapping.productVariants)
           }
-          answered.add(productId)
+          answered.add(productRef)
         }
       }
     }

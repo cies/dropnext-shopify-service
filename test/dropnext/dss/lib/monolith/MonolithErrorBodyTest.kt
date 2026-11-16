@@ -51,15 +51,15 @@ class MonolithErrorBodyTest {
   }
 
   @Test
-  fun `formatForLog includes monolith_trace_id`() {
+  fun `formatForLog includes monolithTraceId`() {
     val parsed = parseMonolithErrorBody("""{"error":"boom","code":"InternalError","trace_id":"abc"}""")
-    assert(parsed.formatForLog().contains("monolith_trace_id=abc"))
+    assert(parsed.formatForLog().contains("monolithTraceId=abc"))
   }
 
   @Test
   fun `formatForLog reports unknown when all fields are null`() {
     val empty = MonolithErrorBody(message = null, code = null, monolithTraceId = null)
-    assert(empty.formatForLog() == "monolith_error=unknown")
+    assert(empty.formatForLog() == "monolithError=unknown")
   }
 
   @Test

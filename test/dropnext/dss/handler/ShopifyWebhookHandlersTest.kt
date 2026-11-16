@@ -2,20 +2,25 @@ package dropnext.dss.handler
 
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
+import dropnext.dss.boot.config.Config
 import dropnext.dss.contract.ShopifyAccessProblemKind
 import dropnext.dss.domain.ShopDomain
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyAdminToken
+import dropnext.dss.domain.ShopifyProductRef
+import dropnext.dss.lib.shopify.graphql.HttpShopifyGraphqlServiceFactory
 import dropnext.dss.lib.shopify.graphql.ShopProduct
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlService
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlServiceFactory
+import dropnext.dss.lib.shopify.token.InMemoryShopTokenStore
 import dropnext.dss.lib.shopify.token.ShopLookup
+import dropnext.dss.lib.slf4j.SHOPIFY_WEBHOOK_REF_MDC_KEY
 import dropnext.dss.lib.slf4j.SHOP_MDC_KEY
 import dropnext.dss.lib.slf4j.TOPIC_MDC_KEY
-import dropnext.dss.lib.slf4j.WEBHOOK_ID_MDC_KEY
 import dropnext.dss.path.Paths
 import dropnext.dss.testutil.fake.FakeMonolithService
 import dropnext.dss.testutil.fake.FakeShopifyGraphqlService
+import dropnext.dss.testutil.fixture.ACME_SHOP
 import dropnext.dss.testutil.fixture.TEST_APP_SECRET
 import dropnext.dss.testutil.fixture.minimalOrder
 import dropnext.dss.testutil.fixture.orderWithoutFulfillmentOrders
@@ -28,6 +33,8 @@ import dropnext.dss.testutil.helper.base64HmacSha256
 import dropnext.dss.testutil.helper.capturingLogs
 import dropnext.dss.testutil.helper.mdcOf
 import dropnext.dss.testutil.helper.withDssApp
+import dropnext.dss.testutil.helper.withFakeShopifyServer
+import dropnext.dss.workflow.resolveShopTokenFromMonolith
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.header
@@ -148,7 +155,7 @@ class ShopifyWebhookHandlersTest {
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
       val r = client.signedWebhook("orders/create", """{"domain":"acme.myshopify.com"}""")
       assert(r.status == HttpStatusCode.OK)
-      assert(r.body<WebhookDeliveryResponse>().reason == "no_resource_id")
+      assert(r.body<WebhookDeliveryResponse>().reason == "no_resource_ref")
       assert(shopify.orderForDssCalls.isEmpty())
       assert(monolith.createOrderCalls.isEmpty())
     }
@@ -178,9 +185,9 @@ class ShopifyWebhookHandlersTest {
       val r = client.signedWebhook("orders/create", order1001Body)
       assert(r.status == HttpStatusCode.OK)
       val forwarded = monolith.createOrderCalls.single()
-      assert(forwarded.shopifyOrderId == 1001L)
+      assert(forwarded.shopifyOrderRef == 1001L)
       assert(forwarded.shopifySubdomain == "acme")
-      assert(forwarded.lineItems.single().productVariantId == 101L)
+      assert(forwarded.lineItems.single().shopifyVariantRef == 101L)
       assert(shopify.orderForDssCalls.single() == "gid://shopify/Order/1001")
     }
   }
@@ -194,7 +201,7 @@ class ShopifyWebhookHandlersTest {
       val r = client.signedWebhook("orders/create", order1001Body)
       assert(r.status == HttpStatusCode.OK)
       assert(r.body<WebhookDeliveryResponse>().outcome == "mirrored")
-      assert(monolith.createOrderCalls.single().lineItems.single().productVariantId == 101L)
+      assert(monolith.createOrderCalls.single().lineItems.single().shopifyVariantRef == 101L)
     }
   }
 
@@ -204,7 +211,7 @@ class ShopifyWebhookHandlersTest {
   fun `products_create loads the product and upserts mapped variants to the monolith`() {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService().apply {
-      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "501", variantId = "9001"), "EUR"))
+      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "501", variantRef = "9001"), "EUR"))
     }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
       val r = client.signedWebhook("products/create", productBody(501))
@@ -212,7 +219,7 @@ class ShopifyWebhookHandlersTest {
       assert(shopify.productByIdCalls.single() == "gid://shopify/Product/501")
       val upsert = monolith.upsertProductVariantsCalls.single()
       assert(upsert.shopifySubdomain == "acme")
-      assert(upsert.productVariants.single().productVariantId == 9001L)
+      assert(upsert.productVariants.single().shopifyVariantRef == 9001L)
       assert(upsert.productVariants.single().priceCurrency == "EUR")
     }
   }
@@ -221,12 +228,12 @@ class ShopifyWebhookHandlersTest {
   fun `products_update routes through the same upsert path as products_create`() {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService().apply {
-      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "502", variantId = "9002"), "USD"))
+      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "502", variantRef = "9002"), "USD"))
     }
     withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
       val r = client.signedWebhook("products/update", productBody(502))
       assert(r.status == HttpStatusCode.OK)
-      assert(monolith.upsertProductVariantsCalls.single().productVariants.single().productVariantId == 9002L)
+      assert(monolith.upsertProductVariantsCalls.single().productVariants.single().shopifyVariantRef == 9002L)
     }
   }
 
@@ -253,7 +260,7 @@ class ShopifyWebhookHandlersTest {
       assert(r.status == HttpStatusCode.OK)
       val deleteReq = monolith.deleteProductVariantsCalls.single()
       assert(deleteReq.shopifySubdomain == "acme")
-      assert(deleteReq.productId == ShopifyProductId(503L))
+      assert(deleteReq.productRef == ShopifyProductRef(503L))
       // The product is gone from Shopify: nothing to fetch.
       assert(shopify.productByIdCalls.isEmpty())
     }
@@ -266,7 +273,7 @@ class ShopifyWebhookHandlersTest {
     withDssApp(testDependencies(monolith = monolith)) { client ->
       val r = client.signedWebhook("products/delete", """{"id":503}""")
       assert(r.status == HttpStatusCode.OK)
-      assert(monolith.deleteProductVariantsCalls.single().productId == ShopifyProductId(503L))
+      assert(monolith.deleteProductVariantsCalls.single().productRef == ShopifyProductRef(503L))
     }
   }
 
@@ -393,7 +400,7 @@ class ShopifyWebhookHandlersTest {
   fun `products_update the monolith refuses with a 403 is answered 502 and logged as an error`() {
     val monolith = FakeMonolithService().apply { upsertProductVariantsStatus = 403 }
     val shopify = FakeShopifyGraphqlService().apply {
-      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "502", variantId = "9002"), "EUR"))
+      productByIdResult = Success(ShopProduct(sampleProduct(legacyResourceId = "502", variantRef = "9002"), "EUR"))
     }
     val lines = capturingLogs {
       withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
@@ -481,7 +488,7 @@ class ShopifyWebhookHandlersTest {
     assert(monolith.createOrderCalls.isEmpty())
     val done = lines.single { "Webhook done" in it }
     assert(done.startsWith("ERROR"))
-    assert("transient=true error=shopify_access_denied required_scopes=read_orders" in done)
+    assert("transient=true error=shopify_access_denied requiredScopes=read_orders" in done)
   }
 
   /**
@@ -504,7 +511,7 @@ class ShopifyWebhookHandlersTest {
     assert(monolith.postShopifyAccessProblemCalls.isEmpty())
     val done = lines.single { "Webhook done" in it }
     assert(done.startsWith("ERROR"))
-    assert("transient=false error=shopify_access_denied required_scopes=read_customers" in done)
+    assert("transient=false error=shopify_access_denied requiredScopes=read_customers" in done)
   }
 
   // ---------- what the monolith is told of a broken installation ----------
@@ -639,14 +646,14 @@ class ShopifyWebhookHandlersTest {
     }
     val line = lines.single { "Webhook done" in it }
     assert(line.startsWith("WARN"))
-    assert("topic=orders/create webhook_id=delivery-42" in line)
+    assert("topic=orders/create webhookRef=delivery-42" in line)
     assert(mdcOf(line)[SHOP_MDC_KEY] == "acme.myshopify.com")
     assert("outcome=failed transient=true error=monolith_503" in line)
     assert("answered=502" in line)
   }
 
   /**
-   * `lag_ms` is how long a delivery sat between Shopify triggering it and this service reading it, which is the field
+   * `lagMs` is how long a delivery sat between Shopify triggering it and this service reading it, which is the field
    * an operator watches when deliveries start arriving late. Measured against the real clock a test can only assert
    * that the field is present, which passes for any number it could possibly hold.
    */
@@ -664,10 +671,10 @@ class ShopifyWebhookHandlersTest {
         )
       }
     }
-    assert("lag_ms=750" in lines.single { "Webhook done" in it })
+    assert("lagMs=750" in lines.single { "Webhook done" in it })
   }
 
-  /** `took_ms` has to be what the handler measured over the delivery, not a constant that would read the same if it never did. */
+  /** `tookMs` has to be what the handler measured over the delivery, not a constant that would read the same if it never did. */
   @Test
   @ResourceLock(GLOBAL_LOG_REGISTRY)
   fun `the summary line reports how long the mirror took, as the handler measured it`() {
@@ -685,7 +692,7 @@ class ShopifyWebhookHandlersTest {
         client.signedWebhook("orders/create", order1001Body)
       }
     }
-    assert("took_ms=250" in lines.single { "Webhook done" in it })
+    assert("tookMs=250" in lines.single { "Webhook done" in it })
   }
 
   // ---------- what every line of a delivery carries ----------
@@ -704,18 +711,18 @@ class ShopifyWebhookHandlersTest {
     }
     val lines = capturingLogs {
       withDssApp(testDependencies(shopify = shopify)) { client ->
-        val r = client.signedWebhook("orders/create", """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001"}""", webhookId = "wh-1")
+        val r = client.signedWebhook("orders/create", """{"id":1001,"admin_graphql_api_id":"gid://shopify/Order/1001"}""", webhookRef = "wh-1")
         assert(r.status == HttpStatusCode.OK)
       }
     }
     val workflowLine = mdcOf(lines.single { "could not load order" in it })
     assert(workflowLine[SHOP_MDC_KEY] == "acme.myshopify.com")
     assert(workflowLine[TOPIC_MDC_KEY] == "orders/create")
-    assert(workflowLine[WEBHOOK_ID_MDC_KEY] == "wh-1")
+    assert(workflowLine[SHOPIFY_WEBHOOK_REF_MDC_KEY] == "wh-1")
     val summaryLine = mdcOf(lines.single { "Webhook done" in it })
     assert(summaryLine[SHOP_MDC_KEY] == "acme.myshopify.com")
     assert(summaryLine[TOPIC_MDC_KEY] == "orders/create")
-    assert(summaryLine[WEBHOOK_ID_MDC_KEY] == "wh-1")
+    assert(summaryLine[SHOPIFY_WEBHOOK_REF_MDC_KEY] == "wh-1")
   }
 
   /** The shop header is unverified until the HMAC is, so the rejection names no `shop`; the topic and the id are what Shopify's headers said. */
@@ -736,23 +743,275 @@ class ShopifyWebhookHandlersTest {
     }
     val rejection = mdcOf(lines.single { "HMAC mismatch" in it })
     assert(rejection[TOPIC_MDC_KEY] == "orders/create")
-    assert(rejection[WEBHOOK_ID_MDC_KEY] == "wh-1")
+    assert(rejection[SHOPIFY_WEBHOOK_REF_MDC_KEY] == "wh-1")
     assert(SHOP_MDC_KEY !in rejection)
   }
 
   // ---------- helpers ----------
+
+  /** As subscribed: the shop object, cut to its id and its domain. */
+  private val uninstalledBody = """{"id":548380009,"myshopify_domain":"acme.myshopify.com"}"""
+
+  @Test
+  fun `a verified app_uninstalled forgets the shop's tokens and tells the monolith`() {
+    val monolith = FakeMonolithService()
+    val shop = ShopDomain.parse("acme.myshopify.com")!!
+    val other = ShopDomain.parse("other.myshopify.com")!!
+    val tokens = InMemoryShopTokenStore(mapOf(shop to ShopifyAdminToken("shpat_old"), other to ShopifyAdminToken("shpat_x")))
+    withDssApp(testDependencies(monolith = monolith, shopTokens = tokens)) { client ->
+      val r = client.signedWebhook(
+        "app/uninstalled", uninstalledBody, webhookRef = "wh-uninstall", triggeredAt = "2026-11-13T09:30:00Z",
+      )
+      assert(r.status == HttpStatusCode.OK)
+      assert(r.body<WebhookDeliveryResponse>().outcome == "mirrored")
+    }
+    assert(tokens.cached(shop) == null)
+    assert(tokens.cached(other) == ShopifyAdminToken("shpat_x"))
+    val call = monolith.postStoreUninstallCalls.single()
+    assert(call.shopifySubdomain == "acme")
+    assert(call.shopifyShopRef == 548380009L)
+    assert(call.uninstalledAt == "2026-11-13T09:30:00Z")
+    assert(call.shopifyWebhookRef == "wh-uninstall")
+  }
+
+  /** There is no token any more, so a shop the DSS holds none for is told about all the same. */
+  @Test
+  fun `an app_uninstalled reaches the monolith for a shop without a token`() {
+    val monolith = FakeMonolithService()
+    withDssApp(testDependencies(monolith = monolith, shopify = null)) { client ->
+      val r = client.signedWebhook("app/uninstalled", uninstalledBody, webhookRef = "wh-1", triggeredAt = "2026-11-13T09:30:00Z")
+      assert(r.status == HttpStatusCode.OK)
+      assert(r.body<WebhookDeliveryResponse>().outcome == "mirrored")
+    }
+    assert(monolith.postStoreUninstallCalls.single().shopifySubdomain == "acme")
+  }
+
+  /** The HMAC covers the body alone, so the body's shop is the one Shopify signed for; the header only claims one. */
+  @Test
+  fun `an app_uninstalled disconnects the shop its signed body names, whatever the shop header says`() {
+    listOf(null, "other.myshopify.com").forEach { shopHeader ->
+      val monolith = FakeMonolithService()
+      val shop = ShopDomain.parse("acme.myshopify.com")!!
+      val other = ShopDomain.parse("other.myshopify.com")!!
+      val tokens = InMemoryShopTokenStore(mapOf(shop to ShopifyAdminToken("shpat_old"), other to ShopifyAdminToken("shpat_x")))
+      withDssApp(testDependencies(monolith = monolith, shopTokens = tokens)) { client ->
+        val r = client.signedWebhook(
+          "app/uninstalled", uninstalledBody, shopDomain = shopHeader, webhookRef = "wh-1", triggeredAt = "2026-11-13T09:30:00Z",
+        )
+        assert(r.status == HttpStatusCode.OK)
+        assert(r.body<WebhookDeliveryResponse>().outcome == "mirrored")
+      }
+      assert(monolith.postStoreUninstallCalls.single().shopifySubdomain == "acme")
+      assert(tokens.cached(shop) == null)
+      assert(tokens.cached(other) == ShopifyAdminToken("shpat_x"))
+    }
+  }
+
+  /** A signed body of another topic replayed as an uninstall names no shop, so it disconnects none. */
+  @Test
+  fun `an app_uninstalled whose body names no shop is skipped, whatever the shop header says`() {
+    val monolith = FakeMonolithService()
+    withDssApp(testDependencies(monolith = monolith)) { client ->
+      val r = client.signedWebhook("app/uninstalled", """{"id":548380009}""", webhookRef = "wh-1", triggeredAt = "2026-11-13T09:30:00Z")
+      assert(r.status == HttpStatusCode.OK)
+      assert(r.body<WebhookDeliveryResponse>().reason == "no_shop_domain")
+    }
+    assert(monolith.postStoreUninstallCalls.isEmpty())
+  }
+
+  @Test
+  fun `an app_uninstalled the monolith fails is a 502, and the tokens stay forgotten`() {
+    val monolith = FakeMonolithService().apply { postStoreUninstallStatus = 503 }
+    val shop = ShopDomain.parse("acme.myshopify.com")!!
+    val tokens = InMemoryShopTokenStore(mapOf(shop to ShopifyAdminToken("shpat_old")))
+    withDssApp(testDependencies(monolith = monolith, shopTokens = tokens)) { client ->
+      val r = client.signedWebhook("app/uninstalled", uninstalledBody, webhookRef = "wh-1", triggeredAt = "2026-11-13T09:30:00Z")
+      assert(r.status == HttpStatusCode.BadGateway)
+    }
+    assert(monolith.postStoreUninstallCalls.size == 1)
+    assert(tokens.cached(shop) == null)
+  }
+
+  /** The monolith refused what we sent, which a redelivery would not change: acknowledged, with the refusal on the line. */
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `an app_uninstalled the monolith answers 409 is acknowledged with the error`() {
+    val monolith = FakeMonolithService().apply { postStoreUninstallStatus = 409 }
+    val lines = capturingLogs {
+      withDssApp(testDependencies(monolith = monolith)) { client ->
+        val r = client.signedWebhook("app/uninstalled", uninstalledBody, webhookRef = "wh-1", triggeredAt = "2026-11-13T09:30:00Z")
+        assert(r.status == HttpStatusCode.OK)
+        assert(r.body<WebhookDeliveryResponse>().error == "monolith_409")
+      }
+    }
+    assert(monolith.postStoreUninstallCalls.size == 1)
+    val summary = lines.single { "Webhook done topic=app/uninstalled" in it }
+    assert(summary.startsWith("ERROR"))
+    assert("transient=false error=monolith_409" in summary)
+  }
+
+  /**
+   * The cache holds a token a reinstall has since replaced, which Shopify refuses as well; the monolith holds the
+   * current one, and only Shopify refusing that one confirms the uninstall.
+   */
+  @Test
+  fun `an app_uninstalled is confirmed by Shopify refusing the token the monolith holds`() {
+    val monolith = FakeMonolithService().apply { getStoreToken = ShopifyAdminToken("shpat_current") }
+    withFakeShopifyServer { shopify, rewritingClient ->
+      shopify.stubRaw("ShopIdentity", """{"errors":"[API] Invalid API key or access token"}""", HttpStatusCode.Unauthorized)
+      val tokens = monolithBackedTokens(monolith)
+      withDssApp(probingDependencies(monolith, tokens, rewritingClient)) { client ->
+        val r = client.signedWebhook("app/uninstalled", uninstalledBody, webhookRef = "wh-1", triggeredAt = "2026-11-13T09:30:00Z")
+        assert(r.status == HttpStatusCode.OK)
+        assert(r.body<WebhookDeliveryResponse>().outcome == "mirrored")
+      }
+      assert(shopify.calls.single().authorization == "shpat_current")
+      assert(monolith.postStoreUninstallCalls.single().shopifyWebhookRef == "wh-1")
+      assert(tokens.cached(ACME_SHOP) == null)
+    }
+  }
+
+  /** A captured delivery re-sent with fresh headers carries a valid signature; Shopify accepting the token gives it away. */
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `an app_uninstalled while Shopify still accepts the shop's token is acknowledged and not forwarded, with a warning`() {
+    val monolith = FakeMonolithService().apply { getStoreToken = ShopifyAdminToken("shpat_current") }
+    withFakeShopifyServer { shopify, rewritingClient ->
+      shopify.stubRaw(
+        "ShopIdentity",
+        """{"data":{"shop":{"id":"gid://shopify/Shop/548380009","myshopifyDomain":"acme.myshopify.com"}}}""",
+      )
+      val tokens = monolithBackedTokens(monolith)
+      val lines = capturingLogs {
+        withDssApp(probingDependencies(monolith, tokens, rewritingClient)) { client ->
+          val r = client.signedWebhook("app/uninstalled", uninstalledBody, webhookRef = "wh-replayed", triggeredAt = "2026-11-14T09:30:00Z")
+          assert(r.status == HttpStatusCode.OK)
+          assert(r.body<WebhookDeliveryResponse>().reason == "uninstall_not_confirmed")
+        }
+      }
+      assert(monolith.postStoreUninstallCalls.isEmpty())
+      assert(tokens.cached(ACME_SHOP) == ShopifyAdminToken("shpat_current"))
+      val summary = lines.single { "Webhook done topic=app/uninstalled" in it }
+      assert(summary.startsWith("WARN"))
+      assert("outcome=skipped reason=uninstall_not_confirmed" in summary)
+    }
+  }
+
+  @Test
+  fun `an app_uninstalled whose probe Shopify does not answer is a 502, not forwarded`() {
+    val monolith = FakeMonolithService()
+    val shopify = FakeShopifyGraphqlService().apply { shopIdentityResult = Failure(ShopifyError.Network("connection reset")) }
+    withDssApp(testDependencies(monolith = monolith, shopify = shopify)) { client ->
+      val r = client.signedWebhook("app/uninstalled", uninstalledBody, webhookRef = "wh-1", triggeredAt = "2026-11-13T09:30:00Z")
+      assert(r.status == HttpStatusCode.BadGateway)
+    }
+    assert(shopify.shopIdentityCalls.size == 1)
+    assert(monolith.postStoreUninstallCalls.isEmpty())
+  }
+
+  @Test
+  fun `an app_uninstalled whose token the monolith could not be asked for is a 502, not forwarded`() {
+    val monolith = FakeMonolithService()
+    withDssApp(testDependencies(monolith = monolith, tokenSourceUnavailable = true)) { client ->
+      val r = client.signedWebhook("app/uninstalled", uninstalledBody, webhookRef = "wh-1", triggeredAt = "2026-11-13T09:30:00Z")
+      assert(r.status == HttpStatusCode.BadGateway)
+    }
+    assert(monolith.postStoreUninstallCalls.isEmpty())
+  }
+
+  /** The store as production wires it: a stale token cached, the monolith behind it. */
+  private fun monolithBackedTokens(monolith: FakeMonolithService) = InMemoryShopTokenStore(
+    mapOf(ACME_SHOP to ShopifyAdminToken("shpat_replaced_by_reinstall")),
+    fallback = { shop -> resolveShopTokenFromMonolith(monolith, shop) },
+  )
+
+  /** The production factory over [tokens], talking to the fake Shopify that [rewritingClient] reaches. */
+  private fun probingDependencies(monolith: FakeMonolithService, tokens: InMemoryShopTokenStore, rewritingClient: HttpClient) =
+    testDependencies(
+      httpClient = rewritingClient,
+      monolith = monolith,
+      shopTokens = tokens,
+      shopifyGraphqlServiceFactory = HttpShopifyGraphqlServiceFactory(rewritingClient, tokens, Config.SHOPIFY_API_VERSION),
+    )
+
+  @Test
+  fun `an app_uninstalled with a bad HMAC reaches neither the token cache nor the monolith`() {
+    val monolith = FakeMonolithService()
+    val shop = ShopDomain.parse("acme.myshopify.com")!!
+    val tokens = InMemoryShopTokenStore(mapOf(shop to ShopifyAdminToken("shpat_old")))
+    withDssApp(testDependencies(monolith = monolith, shopTokens = tokens)) { client ->
+      val r = client.post(Paths.webhooksShopify) {
+        header("X-Shopify-Topic", "app/uninstalled")
+        header("X-Shopify-Shop-Domain", "acme.myshopify.com")
+        header("X-Shopify-Hmac-Sha256", Base64.getEncoder().encodeToString(ByteArray(32)))
+        setBody(uninstalledBody)
+      }
+      assert(r.status == HttpStatusCode.Unauthorized)
+    }
+    assert(tokens.cached(shop) == ShopifyAdminToken("shpat_old"))
+    assert(monolith.postStoreUninstallCalls.isEmpty())
+  }
+
+  /** Shopify's full payload (a subscription made by hand) carries the owner's e-mail; it goes nowhere. */
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `an app_uninstalled payload's personal data reaches no log line and no call`() {
+    val monolith = FakeMonolithService().apply { postStoreUninstallDisconnected = false }
+    val fullBody = """{"id":548380009,"myshopify_domain":"acme.myshopify.com","email":"owner@example.com",""" +
+      """"shop_owner":"Ann Owner","phone":"+31612345678"}"""
+    val lines = capturingLogs {
+      withDssApp(testDependencies(monolith = monolith)) { client ->
+        val r = client.signedWebhook("app/uninstalled", fullBody, webhookRef = "wh-pii", triggeredAt = "2026-11-13T09:30:00Z")
+        assert(r.status == HttpStatusCode.OK)
+      }
+    }
+    assert(lines.none { "owner@example.com" in it || "Ann Owner" in it || "+31612345678" in it })
+    assert(monolith.postStoreUninstallCalls.single().toString().let { "owner@example.com" !in it && "Ann Owner" !in it })
+    val summary = lines.single { "Webhook done topic=app/uninstalled" in it }
+    assert("webhookRef=wh-pii outcome=mirrored disconnected=false" in summary)
+  }
+
+  /** The monolith's staleness check then reads the receipt, which only errs towards disconnecting. */
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `an app_uninstalled without X-Shopify-Triggered-At is timed by its receipt, with a warning`() {
+    val monolith = FakeMonolithService()
+    val receivedAt = Instant.parse("2026-11-13T10:00:00Z")
+    val lines = capturingLogs {
+      withDssApp(testDependencies(monolith = monolith, clock = Clock.fixed(receivedAt, ZoneOffset.UTC))) { client ->
+        val r = client.signedWebhook("app/uninstalled", uninstalledBody, webhookRef = "wh-1")
+        assert(r.status == HttpStatusCode.OK)
+      }
+    }
+    assert(monolith.postStoreUninstallCalls.single().uninstalledAt == "2026-11-13T10:00:00Z")
+    assert(lines.single { "without a readable X-Shopify-Triggered-At" in it }.startsWith("WARN"))
+  }
+
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `an app_uninstalled without X-Shopify-Webhook-Id is forwarded with the placeholder ref, with an error`() {
+    val monolith = FakeMonolithService()
+    val lines = capturingLogs {
+      withDssApp(testDependencies(monolith = monolith)) { client ->
+        val r = client.signedWebhook("app/uninstalled", uninstalledBody, triggeredAt = "2026-11-13T09:30:00Z")
+        assert(r.status == HttpStatusCode.OK)
+      }
+    }
+    assert(monolith.postStoreUninstallCalls.single().shopifyWebhookRef == "-")
+    assert(lines.single { "without an X-Shopify-Webhook-Id" in it }.startsWith("ERROR"))
+  }
 
   /** A webhook signed the way Shopify signs one: base64 HMAC-SHA256 over the exact body bytes. */
   private suspend fun HttpClient.signedWebhook(
     topic: String,
     body: String,
     shopDomain: String? = "acme.myshopify.com",
-    webhookId: String? = null,
+    webhookRef: String? = null,
     triggeredAt: String? = null,
   ): HttpResponse = post(Paths.webhooksShopify) {
     header("X-Shopify-Topic", topic)
     shopDomain?.let { header("X-Shopify-Shop-Domain", it) }
-    webhookId?.let { header("X-Shopify-Webhook-Id", it) }
+    webhookRef?.let { header("X-Shopify-Webhook-Id", it) }
     triggeredAt?.let { header("X-Shopify-Triggered-At", it) }
     header("X-Shopify-Hmac-Sha256", base64HmacSha256(TEST_APP_SECRET, body.toByteArray(StandardCharsets.UTF_8)))
     setBody(body)

@@ -22,11 +22,11 @@ fun ShipmentSyncReport.toSyncShipmentsResponse(): SyncShipmentsWithFulfillmentsR
   )
 
 private fun ShipmentSync.toShipmentSyncEntry(): ShipmentSyncEntry = when (val s = status) {
-  is ShipmentSyncStatus.Created -> entry(ShipmentSyncOutcome.CREATED, fulfillmentId = s.fulfillmentId.value)
+  is ShipmentSyncStatus.Created -> entry(ShipmentSyncOutcome.CREATED, fulfillmentRef = s.fulfillmentRef.value)
   is ShipmentSyncStatus.AlreadyFulfilled ->
-    entry(ShipmentSyncOutcome.ALREADY_FULFILLED, fulfillmentId = s.fulfillmentId?.value)
+    entry(ShipmentSyncOutcome.ALREADY_FULFILLED, fulfillmentRef = s.fulfillmentRef?.value)
   is ShipmentSyncStatus.Skipped -> entry(ShipmentSyncOutcome.SKIPPED, skipReason = s.reason.toShipmentSkipReason())
-  is ShipmentSyncStatus.Blocked -> entry(ShipmentSyncOutcome.BLOCKED, fulfillmentId = s.fulfillmentId?.value)
+  is ShipmentSyncStatus.Blocked -> entry(ShipmentSyncOutcome.BLOCKED, fulfillmentRef = s.fulfillmentRef?.value)
   is ShipmentSyncStatus.Refused -> entry(ShipmentSyncOutcome.REFUSED)
   ShipmentSyncStatus.Failed -> entry(ShipmentSyncOutcome.FAILED)
   ShipmentSyncStatus.NotAttempted -> entry(ShipmentSyncOutcome.NOT_ATTEMPTED)
@@ -34,12 +34,12 @@ private fun ShipmentSync.toShipmentSyncEntry(): ShipmentSyncEntry = when (val s 
 
 private fun ShipmentSync.entry(
   outcome: ShipmentSyncOutcome,
-  fulfillmentId: Long? = null,
+  fulfillmentRef: Long? = null,
   skipReason: ShipmentSkipReason? = null,
 ) = ShipmentSyncEntry(
   trackingNumber = trackingNumber,
   outcome = outcome,
-  fulfillmentId = fulfillmentId,
+  shopifyFulfillmentRef = fulfillmentRef,
   skipReason = skipReason,
 )
 
@@ -51,7 +51,7 @@ private fun SkipReason.toShipmentSkipReason(): ShipmentSkipReason = when (this) 
 private fun FulfillmentCancellation.toFulfillmentCancellationEntry(): FulfillmentCancellationEntry =
   FulfillmentCancellationEntry(
     trackingNumber = trackingNumber,
-    fulfillmentId = fulfillmentId.value,
+    shopifyFulfillmentRef = fulfillmentRef.value,
     outcome = when (status) {
       FulfillmentCancellationStatus.Canceled -> FulfillmentCancellationOutcome.CANCELED
       is FulfillmentCancellationStatus.Refused -> FulfillmentCancellationOutcome.REFUSED

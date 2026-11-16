@@ -6,7 +6,7 @@ import dropnext.dss.DssDependencies
 import dropnext.dss.boot.config.Config
 import dropnext.dss.domain.ShopifyAccessScope
 import dropnext.dss.domain.ShopifyAdminToken
-import dropnext.dss.domain.ShopifyShopId
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.lib.shopify.graphql.ShopIdentityInfo
 import dropnext.dss.lib.shopify.oauth.HttpShopifyOAuthService
 import dropnext.dss.lib.shopify.oauth.OAuthError
@@ -137,7 +137,7 @@ class OAuthHandlersTest {
   fun `oauth callback happy path exchanges the code, caches the token and renders the install page`() {
     val tokens = InMemoryShopTokenStore()
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopId = ShopifyShopId(9988L), domain = ACME_SHOP))
+      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
     }
     withFakeShopifyServer { oauthServer, rewritingClient ->
       val config = testConfig(monolithBaseUrl = "https://portal.test/api/shopify-service/v1")
@@ -276,7 +276,7 @@ class OAuthHandlersTest {
     val tokens = InMemoryShopTokenStore()
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopId = ShopifyShopId(9988L), domain = CANONICAL_ACME_SHOP))
+      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = CANONICAL_ACME_SHOP))
     }
     val oauth = FakeShopifyOAuthService()
     withDssApp(deps(oauth = oauth, monolith = monolith, tokens = tokens, shopify = shopify)) { client ->
@@ -312,7 +312,7 @@ class OAuthHandlersTest {
   @ResourceLock(GLOBAL_LOG_REGISTRY)
   fun `the oauth callback logs neither the code, the hmac, the state nor the token`() {
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopId = ShopifyShopId(9988L), domain = ACME_SHOP))
+      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
     }
     val oauth = FakeShopifyOAuthService()
     val state = oauth.signedState(ACME_SHOP)

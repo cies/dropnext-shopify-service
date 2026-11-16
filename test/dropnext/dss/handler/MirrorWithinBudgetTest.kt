@@ -2,7 +2,7 @@ package dropnext.dss.handler
 
 import dev.forkhandles.result4k.Success
 import dropnext.dss.boot.config.Config
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.lib.shopify.graphql.PRODUCT_VARIANTS_PAGE_SIZE
 import dropnext.dss.testutil.fake.FakeMonolithService
 import dropnext.dss.testutil.fake.FakeShopifyGraphqlService
@@ -102,7 +102,7 @@ class MirrorWithinBudgetTest {
     val monolith = FakeMonolithService().apply { writeDelay = 1.seconds }
 
     val outcome = mirrorWithinBudget(monolith, budget = 500.milliseconds, writeGrace = 2.seconds) { tracked ->
-      tracked.deleteProductVariants("acme", ShopifyProductId(503L))
+      tracked.deleteProductVariants("acme", ShopifyProductRef(503L))
       WebhookMirrorOutcome.Mirrored
     }
 
@@ -142,9 +142,9 @@ class MirrorWithinBudgetTest {
     FakeShopifyGraphqlService().apply {
       productByIdDelay = pageLatency
       (0 until WEBHOOK_MAX_VARIANT_PAGES).forEach { page ->
-        val variantIds = (page * PRODUCT_VARIANTS_PAGE_SIZE + 1L..(page + 1L) * PRODUCT_VARIANTS_PAGE_SIZE).toList()
+        val variantRefs = (page * PRODUCT_VARIANTS_PAGE_SIZE + 1L..(page + 1L) * PRODUCT_VARIANTS_PAGE_SIZE).toList()
         val nextCursor = if (page < WEBHOOK_MAX_VARIANT_PAGES - 1) "c${page + 1}" else null
-        productByIdResultQueue += Success(sampleProductPage(variantIds, nextCursor = nextCursor))
+        productByIdResultQueue += Success(sampleProductPage(variantRefs, nextCursor = nextCursor))
       }
     }
 

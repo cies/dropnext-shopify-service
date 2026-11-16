@@ -2,9 +2,9 @@ package dropnext.dss.workflow
 
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.domain.ShopifyRateBudget
-import dropnext.dss.domain.ShopifyVariantId
+import dropnext.dss.domain.ShopifyVariantRef
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlService
 import dropnext.dss.lib.shopify.graphql.ShopifyResult
@@ -63,8 +63,8 @@ data class ShopCatalog(
 
 /** One product of the catalog with every variant Shopify has under it. */
 data class ShopCatalogEntry(
-  val productId: ShopifyProductId,
-  val productVariantIds: List<ShopifyVariantId>,
+  val productRef: ShopifyProductRef,
+  val productVariantRefs: List<ShopifyVariantRef>,
 )
 
 /**
@@ -99,7 +99,7 @@ suspend fun readShopifyCatalog(
   when (result) {
     is Success -> log.info {
       "Catalog read done products=${result.value.products.size} variants=${result.value.productVariantCount} " +
-        "pages=${walk.pages} waited_ms=${walk.waited.inWholeMilliseconds}"
+        "pages=${walk.pages} waitedMs=${walk.waited.inWholeMilliseconds}"
     }
     // A revoked token, a missing scope, a catalog too large for this shape: someone has to act.
     is Failure -> if (result.reason.needsHumanAction) {
@@ -119,7 +119,7 @@ private class CatalogWalk(
   private val pacer: ShopifyReadPacer,
 ) {
   // Insertion-ordered so a product whose variants straddle a page boundary still lands under one entry, once.
-  private val grouped = LinkedHashMap<ShopifyProductId, MutableList<ShopifyVariantId>>()
+  private val grouped = LinkedHashMap<ShopifyProductRef, MutableList<ShopifyVariantRef>>()
 
   var pages = 0
     private set
@@ -132,14 +132,14 @@ private class CatalogWalk(
       if (pages >= maxPages) return Failure(ShopifyError.Truncated("productVariants", maxPages * pageSize))
 
       val after = cursor
-      val answered = pacer.read({ it.rateBudget }) { shopify.productVariantIdsPage(first = pageSize, after = after) }
+      val answered = pacer.read({ it.rateBudget }) { shopify.productVariantRefsPage(first = pageSize, after = after) }
       val page = when (answered) {
         is Failure -> return answered
         is Success -> answered.value
       }
       pages++
       page.entries.forEach { entry ->
-        grouped.getOrPut(entry.productId) { mutableListOf() }.add(entry.productVariantId)
+        grouped.getOrPut(entry.productRef) { mutableListOf() }.add(entry.productVariantRef)
       }
 
       val next = page.nextCursor ?: break
@@ -151,7 +151,7 @@ private class CatalogWalk(
 
     return Success(
       ShopCatalog(
-        products = grouped.map { (productId, variantIds) -> ShopCatalogEntry(productId, variantIds) },
+        products = grouped.map { (productRef, variantRefs) -> ShopCatalogEntry(productRef, variantRefs) },
         productVariantCount = grouped.values.sumOf { it.size },
         rateBudget = pacer.budget,
       )
@@ -159,5 +159,5 @@ private class CatalogWalk(
   }
 
   fun failureLine(reason: ShopifyError): String =
-    "Catalog read failed pages=$pages waited_ms=${waited.inWholeMilliseconds} error=${reason.errorLabel}: ${reason.message}"
+    "Catalog read failed pages=$pages waitedMs=${waited.inWholeMilliseconds} error=${reason.errorLabel}: ${reason.message}"
 }

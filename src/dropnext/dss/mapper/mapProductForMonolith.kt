@@ -38,15 +38,13 @@ fun mapProductForMonolith(product: Product, currencyCode: String): MonolithProdu
     val v = variantEdge.node
     val variantLegacyId = v.legacyResourceId.toLongOrNull() ?: return@mapNotNull null
     ProductVariantItem(
-      productVariantId = variantLegacyId,
-      productId = productLegacyId,
+      shopifyVariantRef = variantLegacyId,
+      shopifyProductRef = productLegacyId,
       productTitle = product.title,
       productDescription = product.description,
-      productDescriptionHtml = product.descriptionHtml,
       productVendor = product.vendor,
       productType = product.productType,
       productTags = product.tags,
-      productHandle = product.handle,
       productStatus = mappedStatus,
       productImages = productImageUrls,
       productPublishedAt = product.publishedAt,
@@ -54,7 +52,6 @@ fun mapProductForMonolith(product: Product, currencyCode: String): MonolithProdu
       productUpdatedAt = product.updatedAt,
       title = v.title,
       sku = v.sku,
-      barcode = v.barcode,
       priceAsString = shopifyMoneyAmountForWire(v.price),
       priceCurrency = currencyCode,
       selectedOptions = v.selectedOptions.map { opt -> SelectedOption(opt.name, opt.value) },

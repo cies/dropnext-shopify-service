@@ -1,6 +1,7 @@
 package dropnext.dss.handler
 
 import dropnext.dss.domain.ShopDomain
+import dropnext.dss.domain.ShopifyWebhookRef
 import dropnext.dss.lib.ktor.DssError
 import dropnext.dss.lib.ktor.MAX_CONCURRENT_REQUESTS_PER_HOST
 import dropnext.dss.lib.ktor.respondError
@@ -9,11 +10,14 @@ import dropnext.dss.lib.monolith.MonolithService
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlService
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlServiceFactory
 import dropnext.dss.lib.shopify.token.ShopLookup
+import dropnext.dss.lib.shopify.token.ShopTokenStore
 import dropnext.dss.lib.shopify.webhook.ShopifyHmacVerifierService
 import dropnext.dss.lib.shopify.webhook.ShopifyWebhookTopic
-import dropnext.dss.lib.shopify.webhook.graphqlResourceIdFromShopifyWebhook
-import dropnext.dss.lib.shopify.webhook.productIdFromProductWebhook
+import dropnext.dss.lib.shopify.webhook.graphqlResourceRefFromShopifyWebhook
+import dropnext.dss.lib.shopify.webhook.productRefFromProductWebhook
+import dropnext.dss.lib.shopify.webhook.shopDomainFromAppUninstalledWebhook
 import dropnext.dss.lib.shopify.webhook.shopDomainFromWebhook
+import dropnext.dss.lib.shopify.webhook.shopRefFromAppUninstalledWebhook
 import dropnext.dss.lib.slf4j.SHOP_MDC_KEY
 import dropnext.dss.lib.slf4j.currentTraceId
 import dropnext.dss.lib.slf4j.withMdcEntries
@@ -21,6 +25,7 @@ import dropnext.dss.workflow.UnknownProductStatusWarning
 import dropnext.dss.workflow.WebhookMirrorOutcome
 import dropnext.dss.workflow.WebhookSkipReason
 import dropnext.dss.workflow.deleteShopifyProductFromMonolith
+import dropnext.dss.workflow.forwardAppUninstallToMonolith
 import dropnext.dss.workflow.isTransient
 import dropnext.dss.workflow.reportShopifyAccessProblem
 import dropnext.dss.workflow.syncShopifyOrderToMonolith
@@ -80,7 +85,8 @@ const val WEBHOOK_MONOLITH_MAX_RETRIES: Int = 1
  * service, and dispatches on the topic to the workflow that mirrors the change into the monolith.
  * The answer is chosen from the outcome.
  * A `200` is for whatever a redelivery could not improve: done, nothing to do, a token or a request that is refused.
- * A `502` is for Shopify or the monolith not answering or answering a `5xx`, and for a scope the grant lacks.
+ * A `502` is for Shopify or the monolith not answering or answering a `5xx`, for a scope the grant lacks,
+ * and for a monolith that refuses our key.
  * Shopify's own redelivery, up to eight times in four hours, is then the retry.
  * Every verified delivery ends in one [WebhookDeliveryReport]:
  * its summary line in the log, at the level the outcome asks for, and the response body.
@@ -92,15 +98,17 @@ const val WEBHOOK_MONOLITH_MAX_RETRIES: Int = 1
  */
 class ShopifyWebhookHandlers(
   private val shopifyGraphqlServiceFactory: ShopifyGraphqlServiceFactory,
+  /** Only for an uninstall, which forgets the shop's tokens; tokens are resolved through the factory. */
+  private val shopTokens: ShopTokenStore,
   private val monolithService: MonolithService,
   private val shopifyHmacVerifierService: ShopifyHmacVerifierService,
   private val unknownProductStatusWarning: UnknownProductStatusWarning,
   private val mirrorBudget: Duration = WEBHOOK_MIRROR_BUDGET,
   private val writeGrace: Duration = WEBHOOK_WRITE_GRACE,
   private val mirrorSlots: Semaphore = Semaphore(MAX_CONCURRENT_MIRRORS),
-  /** What `lag_ms` is measured against. Injectable so a test can assert the value rather than only its presence. */
+  /** What `lagMs` is measured against. Injectable so a test can assert the value rather than only its presence. */
   private val clock: Clock = Clock.systemUTC(),
-  /** What `took_ms` is measured with: monotonic, so a clock step cannot make a delivery look instant or eternal. */
+  /** What `tookMs` is measured with: monotonic, so a clock step cannot make a delivery look instant or eternal. */
   private val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
 
@@ -124,7 +132,17 @@ class ShopifyWebhookHandlers(
     val bodyString = body.decodeToString()
     log.debug { "Webhook verified topic=${topic.raw} shopDomainHeader=$shopDomainHeader bodyBytes=${body.size}" }
 
-    val shop = shopDomainFromWebhook(shopDomainHeader, bodyString)
+    // An uninstall's body is the shop itself, and the HMAC covers the body alone: its shop is read where it is proven.
+    // Every other topic's body names no shop, so there the header has to do.
+    val shop = when (topic) {
+      ShopifyWebhookTopic.AppUninstalled -> shopDomainFromAppUninstalledWebhook(bodyString)
+      else -> shopDomainFromWebhook(shopDomainHeader, bodyString)
+    }
+    val delivery = WebhookDelivery(
+      webhookRef = call.request.headers["X-Shopify-Webhook-Id"]?.let(::ShopifyWebhookRef),
+      triggeredAt = call.request.headers["X-Shopify-Triggered-At"]?.let(::parseTriggeredAt),
+      receivedAt = receivedAt,
+    )
     // Every line from here on names the shop as a field, the workflow's and the clients' included. The rejection above
     // does not: its shop header was never verified.
     withMdcEntries(SHOP_MDC_KEY to shop?.normalizedShopifyHost) {
@@ -134,7 +152,7 @@ class ShopifyWebhookHandlers(
         else -> try {
           val mirrorStarted = timeSource.markNow()
           val mirrored = mirrorWithinBudget(monolithService, mirrorBudget, writeGrace) { monolith ->
-            mirror(topic, shop, bodyString, monolith)
+            mirror(topic, shop, bodyString, delivery, monolith)
           }
           if (mirrored is WebhookMirrorOutcome.ShopifyFailed) {
             // After the mirror's own work, in what is left of its budget: the report competes with nothing, and the
@@ -150,10 +168,11 @@ class ShopifyWebhookHandlers(
 
       val report = WebhookDeliveryReport(
         topic = topic.raw,
-        webhookId = call.request.headers["X-Shopify-Webhook-Id"],
-        lagMillis = call.request.headers["X-Shopify-Triggered-At"]?.let { lagMillis(it, receivedAt) },
+        webhookRef = delivery.webhookRef?.value,
+        lagMillis = delivery.triggeredAt?.let { receivedAt.toEpochMilli() - it.toEpochMilli() },
         tookMillis = started.elapsedNow().inWholeMilliseconds,
         outcome = outcome,
+        disconnected = delivery.disconnected,
       )
       val answer = if (outcome.isTransient) DssError.UpstreamFailure("not mirrored, please redeliver") else null
       val line = report.logLine(answeredStatus = answer?.toHttpStatus()?.value ?: HttpStatusCode.OK.value)
@@ -173,22 +192,42 @@ class ShopifyWebhookHandlers(
     topic: ShopifyWebhookTopic,
     shop: ShopDomain,
     bodyString: String,
+    delivery: WebhookDelivery,
     monolith: MonolithService,
   ): WebhookMirrorOutcome =
     when (topic) {
       ShopifyWebhookTopic.ProductsCreate, ShopifyWebhookTopic.ProductsUpdate -> withShopifyService(shop) { shopify ->
-        val gid = graphqlResourceIdFromShopifyWebhook(topic.raw, bodyString) ?: return skipped(WebhookSkipReason.NO_RESOURCE_ID)
+        val gid = graphqlResourceRefFromShopifyWebhook(topic.raw, bodyString) ?: return skipped(WebhookSkipReason.NO_RESOURCE_REF)
         syncShopifyProductToMonolith(shopify, monolith, gid, unknownProductStatusWarning)
       }
 
       ShopifyWebhookTopic.ProductsDelete -> {
-        val productId = productIdFromProductWebhook(bodyString) ?: return skipped(WebhookSkipReason.NO_RESOURCE_ID)
-        deleteShopifyProductFromMonolith(monolith, shop, productId)
+        val productRef = productRefFromProductWebhook(bodyString) ?: return skipped(WebhookSkipReason.NO_RESOURCE_REF)
+        deleteShopifyProductFromMonolith(monolith, shop, productRef)
       }
 
       ShopifyWebhookTopic.OrdersCreate -> withShopifyService(shop) { shopify ->
-        val gid = graphqlResourceIdFromShopifyWebhook(topic.raw, bodyString) ?: return skipped(WebhookSkipReason.NO_RESOURCE_ID)
+        val gid = graphqlResourceRefFromShopifyWebhook(topic.raw, bodyString) ?: return skipped(WebhookSkipReason.NO_RESOURCE_REF)
         syncShopifyOrderToMonolith(shopify, monolith, gid, topic.raw)
+      }
+
+      // Needs no Admin token to act on, as Shopify revoked it; the workflow asks Shopify whether it did.
+      ShopifyWebhookTopic.AppUninstalled -> {
+        val uninstalledAt = delivery.triggeredAt ?: run {
+          log.warn { "app/uninstalled without a readable X-Shopify-Triggered-At: the receipt time stands in" }
+          delivery.receivedAt
+        }
+        // The contract requires a ref, so a placeholder stands in; Shopify always sends one, so a human should look.
+        val webhookRef = delivery.webhookRef ?: run {
+          log.error { "app/uninstalled without an X-Shopify-Webhook-Id: a forward names it webhookRef=-" }
+          ShopifyWebhookRef("-")
+        }
+        val shopRef = shopRefFromAppUninstalledWebhook(bodyString)
+        val forward = forwardAppUninstallToMonolith(
+          shopTokens, shopifyGraphqlServiceFactory, monolith, shop, shopRef, uninstalledAt, webhookRef,
+        )
+        delivery.disconnected = forward.disconnected
+        forward.outcome
       }
 
       is ShopifyWebhookTopic.Other -> skipped(WebhookSkipReason.TOPIC_NOT_MIRRORED)
@@ -214,6 +253,14 @@ class ShopifyWebhookHandlers(
 }
 
 
-/** Shopify sends `X-Shopify-Triggered-At` as ISO-8601; an unparseable value costs the field, not the delivery. */
-private fun lagMillis(triggeredAt: String, receivedAt: Instant): Long? =
-  runCatching { receivedAt.toEpochMilli() - Instant.parse(triggeredAt.trim()).toEpochMilli() }.getOrNull()
+/** Shopify sends `X-Shopify-Triggered-At` as ISO-8601; an unparseable value costs the lag and the time, not the delivery. */
+private fun parseTriggeredAt(triggeredAt: String): Instant? = runCatching { Instant.parse(triggeredAt.trim()) }.getOrNull()
+
+/**
+ * What a delivery's headers say about it, and what a mirror learned that its summary line reports.
+ * [disconnected] is the monolith's answer to an uninstall, written by the mirror and read once it is done.
+ */
+private class WebhookDelivery(val webhookRef: ShopifyWebhookRef?, val triggeredAt: Instant?, val receivedAt: Instant) {
+  @Volatile
+  var disconnected: Boolean? = null
+}

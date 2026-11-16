@@ -3,7 +3,7 @@ package dropnext.dss.workflow
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.contract.Shipment
-import dropnext.dss.domain.ShopifyOrderId
+import dropnext.dss.domain.ShopifyOrderRef
 import dropnext.dss.domain.fulfillment.SkipReason
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlService
 import dropnext.dss.lib.shopify.graphql.ShopifyResult
@@ -21,7 +21,7 @@ private val log = KotlinLogging.logger {}
  */
 suspend fun determineShopifyMutations(
   shopifyGqlService: ShopifyGraphqlService,
-  shopifyOrderId: ShopifyOrderId,
+  shopifyOrderRef: ShopifyOrderRef,
   shipments: List<Shipment>,
   aftermath: CancelAftermath,
   budget: ShipmentSyncBudget,
@@ -31,13 +31,13 @@ suspend fun determineShopifyMutations(
     aftermath.orderBeforeCancels
   } else {
     if (!budget.allowsAnotherCall()) return Failure(budget.timedOut())
-    when (val loaded = shopifyGqlService.orderForDss(orderGid(shopifyOrderId))) {
+    when (val loaded = shopifyGqlService.orderForDss(orderGid(shopifyOrderRef))) {
       is Failure -> return loaded
       is Success -> loaded.value
     }
   }
   val plan = calculateShopifyMutations(order, shipments, aftermath)
-  logLeftOut(shopifyOrderId, shipments, plan)
+  logLeftOut(shopifyOrderRef, shipments, plan)
   return Success(plan)
 }
 
@@ -45,25 +45,25 @@ suspend fun determineShopifyMutations(
  * One line per shipment the plan left out, in payload order. Keyed by tracking number, which the request validators
  * keep unique within one payload.
  */
-private fun logLeftOut(shopifyOrderId: ShopifyOrderId, shipments: List<Shipment>, plan: ShipmentPlan) {
+private fun logLeftOut(shopifyOrderRef: ShopifyOrderRef, shipments: List<Shipment>, plan: ShipmentPlan) {
   val alreadyFulfilledByTracking = plan.alreadyFulfilledShipments.associateBy { it.shipment.trackingNumber }
   val skippedByTracking = plan.skippedShipments.associateBy { it.shipment.trackingNumber }
   val blockedByTracking = plan.blockedShipments.associateBy { it.shipment.trackingNumber }
   shipments.forEach { shipment ->
-    alreadyFulfilledByTracking[shipment.trackingNumber]?.let { logAlreadyFulfilled(shopifyOrderId, it) }
-    skippedByTracking[shipment.trackingNumber]?.let { logSkipped(shopifyOrderId, it) }
-    blockedByTracking[shipment.trackingNumber]?.let { logBlocked(shopifyOrderId, it) }
+    alreadyFulfilledByTracking[shipment.trackingNumber]?.let { logAlreadyFulfilled(shopifyOrderRef, it) }
+    skippedByTracking[shipment.trackingNumber]?.let { logSkipped(shopifyOrderRef, it) }
+    blockedByTracking[shipment.trackingNumber]?.let { logBlocked(shopifyOrderRef, it) }
   }
 }
 
 /**
  * A re-send is how the monolith recovers from a lost commit or a `502`, so one live fulfillment with the tracking
- * number is information.
+ * tracking number is information.
  * Two are a duplicate someone made by hand, or one from before the skip existed, for a human to clean up.
  */
-private fun logAlreadyFulfilled(orderId: ShopifyOrderId, skipped: AlreadyFulfilledShipment) {
-  val line = "sync-shipments skipped shipment orderId=$orderId tracking=${skipped.shipment.trackingNumber} " +
-    "reason=already_fulfilled fulfillmentIds=${skipped.fulfillments.map { legacyIdFromGid(it.id) }}"
+private fun logAlreadyFulfilled(orderRef: ShopifyOrderRef, skipped: AlreadyFulfilledShipment) {
+  val line = "sync-shipments skipped shipment orderRef=$orderRef tracking=${skipped.shipment.trackingNumber} " +
+    "reason=already_fulfilled fulfillmentRefs=${skipped.fulfillments.map { legacyIdFromGid(it.id) }}"
   if (skipped.fulfillments.size == 1) log.info { line } else log.warn { line }
 }
 
@@ -71,11 +71,11 @@ private fun logAlreadyFulfilled(orderId: ShopifyOrderId, skipped: AlreadyFulfill
  * A shipment without room is expected (a re-ship, an over-shipment, units fulfilled by hand); a variant the order does
  * not have is a data problem in the monolith.
  */
-private fun logSkipped(orderId: ShopifyOrderId, skipped: SkippedShipment) {
+private fun logSkipped(orderRef: ShopifyOrderRef, skipped: SkippedShipment) {
   val shortLines = skipped.shortLines.joinToString(", ", "[", "]") {
-    "variant=${it.productVariantId}:asked=${it.asked}:available=${it.available}"
+    "variant=${it.shopifyVariantRef}:asked=${it.asked}:available=${it.available}"
   }
-  val line = "sync-shipments skipped shipment orderId=$orderId tracking=${skipped.shipment.trackingNumber} " +
+  val line = "sync-shipments skipped shipment orderRef=$orderRef tracking=${skipped.shipment.trackingNumber} " +
     "reason=${skipped.reason.logLabel()} short=$shortLines"
   when (skipped.reason) {
     SkipReason.NO_ROOM -> log.info { line }
@@ -84,10 +84,10 @@ private fun logSkipped(orderId: ShopifyOrderId, skipped: SkippedShipment) {
 }
 
 /** Why the stale fulfillment stayed is logged where that was decided; this line ties the shipment to it. */
-private fun logBlocked(orderId: ShopifyOrderId, blocked: BlockedShipment) {
+private fun logBlocked(orderRef: ShopifyOrderRef, blocked: BlockedShipment) {
   log.warn {
-    "sync-shipments skipped shipment orderId=$orderId tracking=${blocked.shipment.trackingNumber} " +
-      "reason=blocked fulfillmentId=${legacyIdFromGid(blocked.fulfillment.id)}"
+    "sync-shipments skipped shipment orderRef=$orderRef tracking=${blocked.shipment.trackingNumber} " +
+      "reason=blocked fulfillmentRef=${legacyIdFromGid(blocked.fulfillment.id)}"
   }
 }
 

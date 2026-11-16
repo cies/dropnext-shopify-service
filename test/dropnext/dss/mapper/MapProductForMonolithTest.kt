@@ -25,11 +25,9 @@ class MapProductForMonolithTest {
       legacyResourceId = "101",
       title = "T-Shirt",
       description = "Soft cotton tee",
-      descriptionHtml = "<p>Soft cotton tee</p>",
       vendor = "Acme",
       productType = "Apparel",
       tags = listOf("summer", "sale"),
-      handle = "t-shirt",
       status = GraphqlProductStatus.DRAFT,
       publishedAt = "2026-04-02T00:00:00Z",
       createdAt = "2026-03-01T00:00:00Z",
@@ -37,11 +35,10 @@ class MapProductForMonolithTest {
       media = listOf(MediaImage(image = Image(url = "https://cdn.example/cover.jpg"))),
       variants = listOf(
         sampleProductVariant(
-          variantId = "201",
+          variantRef = "201",
           title = "Small",
           price = "19.95",
           sku = "TS-S",
-          barcode = "4006381333931",
           selectedOptions = listOf(SelectedOption("Size", "S")),
           media = listOf(MediaImage(image = Image(url = "https://cdn.example/small.jpg"))),
         ),
@@ -49,15 +46,13 @@ class MapProductForMonolithTest {
     )
 
     val expected = ProductVariantItem(
-      productVariantId = 201L,
-      productId = 101L,
+      shopifyVariantRef = 201L,
+      shopifyProductRef = 101L,
       productTitle = "T-Shirt",
       productDescription = "Soft cotton tee",
-      productDescriptionHtml = "<p>Soft cotton tee</p>",
       productVendor = "Acme",
       productType = "Apparel",
       productTags = listOf("summer", "sale"),
-      productHandle = "t-shirt",
       productStatus = DtoProductStatus.DRAFT,
       productImages = listOf("https://cdn.example/cover.jpg"),
       productPublishedAt = "2026-04-02T00:00:00Z",
@@ -65,7 +60,6 @@ class MapProductForMonolithTest {
       productUpdatedAt = "2026-04-15T00:00:00Z",
       title = "Small",
       sku = "TS-S",
-      barcode = "4006381333931",
       priceAsString = "19.95",
       priceCurrency = "USD",
       selectedOptions = listOf(DtoSelectedOption(name = "Size", value = "S")),
@@ -84,14 +78,14 @@ class MapProductForMonolithTest {
       ),
     )
     val items = mapProductForMonolith(product, "USD").productVariants
-    assert(items.map { it.productId } == listOf(101L, 101L))
-    assert(items.map { it.productVariantId } == listOf(201L, 202L))
+    assert(items.map { it.shopifyProductRef } == listOf(101L, 101L))
+    assert(items.map { it.shopifyVariantRef } == listOf(201L, 202L))
     assert(items.map { it.priceAsString } == listOf("19.95", "22.50"))
   }
 
   @Test
   fun `returns empty list when product legacyResourceId is non-numeric`() {
-    val product = sampleProduct(legacyResourceId = "not-a-number", variantId = "201")
+    val product = sampleProduct(legacyResourceId = "not-a-number", variantRef = "201")
     val items = mapProductForMonolith(product, "USD").productVariants
     assert(items.isEmpty())
   }
@@ -105,7 +99,7 @@ class MapProductForMonolithTest {
       ),
     )
     val items = mapProductForMonolith(product, "USD").productVariants
-    assert(items.single().productVariantId == 203L)
+    assert(items.single().shopifyVariantRef == 203L)
   }
 
   @Test
@@ -141,7 +135,7 @@ class MapProductForMonolithTest {
       MediaImage(image = Image(url = "https://cdn.example/back.jpg")),
       MediaImage(image = null),
     )
-    val product = sampleProduct(variantId = "201", media = media)
+    val product = sampleProduct(variantRef = "201", media = media)
     val items = mapProductForMonolith(product, "USD").productVariants
     assert(items.single().productImages == listOf("https://cdn.example/cover.jpg", "https://cdn.example/back.jpg"))
   }
@@ -177,7 +171,7 @@ class MapProductForMonolithTest {
   fun `a known status is not reported as unknown`() {
     val known = GraphqlProductStatus.entries - GraphqlProductStatus.__UNKNOWN_VALUE
     known.forEach { status ->
-      assert(!mapProductForMonolith(sampleProduct(variantId = "201", status = status), "USD").hasUnknownStatus)
+      assert(!mapProductForMonolith(sampleProduct(variantRef = "201", status = status), "USD").hasUnknownStatus)
     }
   }
 
@@ -192,7 +186,7 @@ class MapProductForMonolithTest {
 
   @Test
   fun `propagates currencyCode through to each variant`() {
-    val items = mapProductForMonolith(sampleProduct(variantId = "201"), "EUR").productVariants
+    val items = mapProductForMonolith(sampleProduct(variantRef = "201"), "EUR").productVariants
     assert(items.single().priceCurrency == "EUR")
   }
 
@@ -222,7 +216,7 @@ class MapProductForMonolithTest {
   }
 
   private fun statusOf(status: GraphqlProductStatus): DtoProductStatus {
-    val product = sampleProduct(variantId = "201", status = status)
+    val product = sampleProduct(variantRef = "201", status = status)
     return mapProductForMonolith(product, "USD").productVariants.single().productStatus
   }
 }

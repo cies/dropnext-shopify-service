@@ -1,6 +1,6 @@
 package dropnext.dss.workflow
 
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.lib.monolith.MonolithError
 import dropnext.dss.lib.monolith.MonolithErrorBody
 import dropnext.dss.testutil.fake.FakeMonolithService
@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 
 
-private val deletedProduct = ShopifyProductId(503L)
+private val deletedProduct = ShopifyProductRef(503L)
 
 
 class DeleteShopifyProductFromMonolithTest {
@@ -26,7 +26,7 @@ class DeleteShopifyProductFromMonolithTest {
     assert(outcome == WebhookMirrorOutcome.Mirrored)
     val request = monolith.deleteProductVariantsCalls.single()
     assert(request.shopifySubdomain == "acme")
-    assert(request.productId == deletedProduct)
+    assert(request.productRef == deletedProduct)
   }
 
   /** The request names only the product, so the monolith's answer is the one place the variant count shows up. */
@@ -39,7 +39,7 @@ class DeleteShopifyProductFromMonolithTest {
       runBlocking { deleteShopifyProductFromMonolith(monolith, ACME_SHOP, deletedProduct) }
     }
 
-    assert(lines.single { "Monolith delete variants ok" in it }.startsWith("INFO Monolith delete variants ok: 7 deleted productId=503 {"))
+    assert(lines.single { "Monolith delete variants ok" in it }.startsWith("INFO Monolith delete variants ok: 7 deleted productRef=503 {"))
   }
 
   @Test
@@ -61,7 +61,7 @@ class DeleteShopifyProductFromMonolithTest {
     // A 4xx is what we sent being refused: a warning, where a 5xx would be an error.
     assert(line.startsWith("WARN"))
     assert("status=404" in line)
-    assert("productId=503" in line)
-    assert("monolith_trace_id=fake-delete" in line)
+    assert("productRef=503" in line)
+    assert("monolithTraceId=fake-delete" in line)
   }
 }

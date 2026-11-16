@@ -43,7 +43,7 @@ suspend fun syncShopifyProductToMonolith(
     }
   }
   val variantCount = shopProduct.product.variants.edges.size
-  log.info { "Webhook product loaded id=$productGid title=${shopProduct.product.title} variants=$variantCount" }
+  log.info { "Webhook product loaded productGid=$productGid title=${shopProduct.product.title} variants=$variantCount" }
   val mapping = mapProductForMonolith(shopProduct.product, shopProduct.shopCurrencyCode)
   statusWarning.warnIfUnknown(shopProduct.product.legacyResourceId, mapping)
   val variantItems = mapping.productVariants

@@ -1,6 +1,6 @@
 package dropnext.dss.workflow
 
-import dropnext.dss.domain.ShopifyFulfillmentId
+import dropnext.dss.domain.ShopifyFulfillmentRef
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 
 
@@ -18,7 +18,7 @@ sealed interface MutationEffect {
 
   data class Created(
     override val mutation: ShopifyMutation.FulfillmentCreate,
-    val fulfillmentId: ShopifyFulfillmentId,
+    val fulfillmentRef: ShopifyFulfillmentRef,
   ) : MutationEffect
 
   data class Canceled(override val mutation: ShopifyMutation.FulfillmentCancel) : MutationEffect

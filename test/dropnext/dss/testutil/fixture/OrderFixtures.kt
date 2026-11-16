@@ -3,7 +3,6 @@ package dropnext.dss.testutil.fixture
 import dropnext.graphql.generated.enums.CurrencyCode
 import dropnext.graphql.generated.enums.FulfillmentOrderStatus
 import dropnext.graphql.generated.enums.FulfillmentStatus
-import dropnext.graphql.generated.enums.OrderDisplayFulfillmentStatus
 import dropnext.graphql.generated.getorderfordss.Fulfillment
 import dropnext.graphql.generated.getorderfordss.FulfillmentOrder
 import dropnext.graphql.generated.getorderfordss.FulfillmentOrderConnection
@@ -33,7 +32,6 @@ internal val COMPLETE_PAGE = PageInfo(hasNextPage = false)
 
 /** [moreLineItems], [moreFulfillmentOrders] and [moreFoLineItems] each make one connection report another page. */
 internal fun minimalOrder(
-  fulfillment: OrderDisplayFulfillmentStatus = OrderDisplayFulfillmentStatus.UNFULFILLED,
   moreLineItems: Boolean = false,
   moreFulfillmentOrders: Boolean = false,
   moreFoLineItems: Boolean = false,
@@ -61,7 +59,6 @@ internal fun minimalOrder(
       MoneyBag(
         shopMoney = MoneyV2(amount = "39.98", currencyCode = CurrencyCode.USD),
       ),
-    displayFulfillmentStatus = fulfillment,
     shippingAddress = null,
     lineItems = LineItemConnection(
       pageInfo = PageInfo(hasNextPage = moreLineItems),
@@ -101,11 +98,8 @@ internal fun minimalOrder(
 }
 
 /** Like [minimalOrder] but with an explicit remaining quantity on the FO line (for partial-fulfillment cases). */
-internal fun orderWithFoQuantities(
-  remaining: Int,
-  fulfillment: OrderDisplayFulfillmentStatus = OrderDisplayFulfillmentStatus.UNFULFILLED,
-): Order {
-  val base = minimalOrder(fulfillment = fulfillment)
+internal fun orderWithFoQuantities(remaining: Int): Order {
+  val base = minimalOrder()
   val foLine =
     base.fulfillmentOrders.edges.single().node.lineItems.edges.single().node.copy(
       remainingQuantity = remaining,
@@ -129,26 +123,26 @@ internal fun orderWithFoQuantities(
 
 /** Two open fulfillment orders, each with one variant (for incremental second-item cases). */
 internal fun orderWithTwoVariantFulfillmentOrders(
-  firstVariantId: Long = 101L,
+  firstVariantRef: Long = 101L,
   firstRemaining: Int = 1,
-  firstFoId: Long = 301L,
-  firstLineItemId: Long = 401L,
-  secondVariantId: Long = 202L,
+  firstFoRef: Long = 301L,
+  firstLineItemRef: Long = 401L,
+  secondVariantRef: Long = 202L,
   secondRemaining: Int = 1,
-  secondFoId: Long = 302L,
-  secondLineItemId: Long = 402L,
+  secondFoRef: Long = 302L,
+  secondLineItemRef: Long = 402L,
 ): Order {
   val firstVariant =
     ProductVariant(
-      legacyResourceId = firstVariantId.toString(),
+      legacyResourceId = firstVariantRef.toString(),
     )
   val secondVariant =
     ProductVariant(
-      legacyResourceId = secondVariantId.toString(),
+      legacyResourceId = secondVariantRef.toString(),
     )
   val firstFo =
     FulfillmentOrder(
-      id = "gid://shopify/FulfillmentOrder/$firstFoId",
+      id = "gid://shopify/FulfillmentOrder/$firstFoRef",
       status = FulfillmentOrderStatus.OPEN,
       lineItems =
         FulfillmentOrderLineItemConnection(
@@ -158,7 +152,7 @@ internal fun orderWithTwoVariantFulfillmentOrders(
               FulfillmentOrderLineItemEdge(
                 node =
                   FulfillmentOrderLineItem(
-                    id = "gid://shopify/FulfillmentOrderLineItem/$firstLineItemId",
+                    id = "gid://shopify/FulfillmentOrderLineItem/$firstLineItemRef",
                     remainingQuantity = firstRemaining,
                     variant = firstVariant,
                   ),
@@ -168,7 +162,7 @@ internal fun orderWithTwoVariantFulfillmentOrders(
     )
   val secondFo =
     FulfillmentOrder(
-      id = "gid://shopify/FulfillmentOrder/$secondFoId",
+      id = "gid://shopify/FulfillmentOrder/$secondFoRef",
       status = FulfillmentOrderStatus.OPEN,
       lineItems =
         FulfillmentOrderLineItemConnection(
@@ -178,7 +172,7 @@ internal fun orderWithTwoVariantFulfillmentOrders(
               FulfillmentOrderLineItemEdge(
                 node =
                   FulfillmentOrderLineItem(
-                    id = "gid://shopify/FulfillmentOrderLineItem/$secondLineItemId",
+                    id = "gid://shopify/FulfillmentOrderLineItem/$secondLineItemRef",
                     remainingQuantity = secondRemaining,
                     variant = secondVariant,
                   ),

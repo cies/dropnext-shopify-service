@@ -18,7 +18,7 @@ enum class SkipReason {
 
 /** A shipment line that could not be filed: what it asked for and what the open lines had left for it. */
 data class ShortLine(
-  val productVariantId: Long,
+  val shopifyVariantRef: Long,
   val asked: Int,
   val available: Int,
 )
@@ -35,19 +35,19 @@ sealed interface ShipmentMatchResult {
   data class Skipped(val reason: SkipReason, val shortLines: List<ShortLine>) : ShipmentMatchResult
 }
 
-/** Aggregates duplicate [ShipmentLineItem.productVariantId] rows within a shipment (sum quantities). */
+/** Aggregates duplicate [ShipmentLineItem.shopifyVariantRef] rows within a shipment (sum quantities). */
 fun normalizeShipmentLineItems(shipment: Shipment): List<ShipmentLineItem> =
   shipment.lineItems
-    .groupBy { it.productVariantId }
-    .map { (variantId, items) ->
+    .groupBy { it.shopifyVariantRef }
+    .map { (variantRef, items) ->
       ShipmentLineItem(
-        productVariantId = variantId,
+        shopifyVariantRef = variantRef,
         quantity = items.sumOf { it.quantity },
       )
     }
 
-/** The variants of the order's line items, which is what "on the order" means; an unreadable variant id is left out. */
-fun variantIdsOnOrder(order: Order): Set<Long> =
+/** The variants of the order's line items, which is what "on the order" means; an unreadable variant ref is left out. */
+fun variantRefsOnOrder(order: Order): Set<Long> =
   order.lineItems.edges
     .mapNotNull { it.node.variant?.legacyResourceId?.toLongOrNull() }
     .toSet()
@@ -58,20 +58,20 @@ fun variantIdsOnOrder(order: Order): Set<Long> =
  * fulfillment is not matched at all: the monolith re-sends whole payloads, and a re-sent package must neither be
  * created twice nor claim units a later shipment of the payload needs.
  *
- * A fulfillment in [canceledFulfillmentIds] was canceled by this run and counts as canceled, even if
+ * A fulfillment in [canceledFulfillmentRefs] was canceled by this run and counts as canceled, even if
  * [currentShopifyOrder] was loaded too soon to show it.
  */
 fun dryRunAllShipments(
   currentShopifyOrder: Order,
   shipments: List<Shipment>,
-  canceledFulfillmentIds: Set<String> = emptySet(),
+  canceledFulfillmentRefs: Set<String> = emptySet(),
 ): List<ShipmentMatchResult> {
   val lines = openFulfillmentLines(currentShopifyOrder)
-  val variantsOnOrder = variantIdsOnOrder(currentShopifyOrder)
+  val variantsOnOrder = variantRefsOnOrder(currentShopifyOrder)
   val planned = mutableListOf<FulfillmentOrderLineItemInput>()
   return shipments.map { shipment ->
     val alreadyFulfilledBy = liveFulfillmentsWithTrackingNumber(currentShopifyOrder, shipment.trackingNumber)
-      .filterNot { it.id in canceledFulfillmentIds }
+      .filterNot { it.id in canceledFulfillmentRefs }
     if (alreadyFulfilledBy.isNotEmpty()) return@map ShipmentMatchResult.AlreadyFulfilled(alreadyFulfilledBy)
 
     val result = matchShipmentToFulfillmentOrders(shipment, lines, variantsOnOrder, planned.toList())
@@ -98,23 +98,23 @@ fun matchShipmentToFulfillmentOrders(
   val groups = LinkedHashMap<String, MutableList<FulfillmentOrderLineItemInput>>()
   val shortLines = mutableListOf<ShortLine>()
   shipmentLines.forEach { shipmentLine ->
-    require(shipmentLine.quantity > 0) { "variant ${shipmentLine.productVariantId} quantity must be positive" }
+    require(shipmentLine.quantity > 0) { "variant ${shipmentLine.shopifyVariantRef} quantity must be positive" }
 
     val filing =
-      if (shipmentLine.productVariantId !in variantsOnOrder) LineFiling.Short(available = 0)
-      else fileLine(shipmentLine, lines[shipmentLine.productVariantId].orEmpty(), alreadyPlanned)
+      if (shipmentLine.shopifyVariantRef !in variantsOnOrder) LineFiling.Short(available = 0)
+      else fileLine(shipmentLine, lines[shipmentLine.shopifyVariantRef].orEmpty(), alreadyPlanned)
     when (filing) {
       is LineFiling.Filed -> filing.allocations.forEach { allocation ->
-        groups.getOrPut(allocation.fulfillmentOrderId) { mutableListOf() } += allocation.input
+        groups.getOrPut(allocation.fulfillmentOrderRef) { mutableListOf() } += allocation.input
       }
 
       is LineFiling.Short ->
-        shortLines += ShortLine(shipmentLine.productVariantId, shipmentLine.quantity, filing.available)
+        shortLines += ShortLine(shipmentLine.shopifyVariantRef, shipmentLine.quantity, filing.available)
     }
   }
 
   if (shortLines.isEmpty()) return ShipmentMatchResult.Matched(groups)
-  val anyVariantOffTheOrder = shortLines.any { it.productVariantId !in variantsOnOrder }
+  val anyVariantOffTheOrder = shortLines.any { it.shopifyVariantRef !in variantsOnOrder }
   val reason = if (anyVariantOffTheOrder) SkipReason.NOT_ON_ORDER else SkipReason.NO_ROOM
   return ShipmentMatchResult.Skipped(reason, shortLines)
 }
@@ -128,7 +128,7 @@ private sealed interface LineFiling {
 
 /** Part of a shipment line filed under one open fulfillment-order line. */
 private data class LineAllocation(
-  val fulfillmentOrderId: String,
+  val fulfillmentOrderRef: String,
   val input: FulfillmentOrderLineItemInput,
 )
 
@@ -158,7 +158,7 @@ private fun fileLine(
     available.forEach { (candidate, availableOnLine) ->
       if (left == 0) return@forEach
       val taken = minOf(left, availableOnLine)
-      add(LineAllocation(candidate.fulfillmentOrderId, FulfillmentOrderLineItemInput(id = candidate.line.id, quantity = taken)))
+      add(LineAllocation(candidate.fulfillmentOrderRef, FulfillmentOrderLineItemInput(id = candidate.line.id, quantity = taken)))
       left -= taken
     }
   }

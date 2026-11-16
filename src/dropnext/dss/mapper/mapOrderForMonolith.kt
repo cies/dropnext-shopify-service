@@ -3,10 +3,9 @@ package dropnext.dss.mapper
 import dropnext.dss.contract.CreateShopifyOrderRequest
 import dropnext.dss.contract.OrderLineItem
 import dropnext.dss.contract.ShippingAddress
-import dropnext.dss.domain.ShopifyOrderId
+import dropnext.dss.domain.ShopifyOrderRef
 import dropnext.dss.lib.shopify.legacyIdFromGid
 
-import dropnext.graphql.generated.enums.OrderDisplayFulfillmentStatus
 import dropnext.graphql.generated.getorderfordss.MailingAddress
 import dropnext.graphql.generated.getorderfordss.Order
 
@@ -21,14 +20,14 @@ enum class OrderLineItemOmission {
   NO_VARIANT,
 
   /** The variant's `legacyResourceId` is not a number, so the monolith could not key it. */
-  UNPARSEABLE_VARIANT_ID,
+  UNPARSEABLE_VARIANT_REF,
 
   /** The line item's own gid carries no numeric id. */
-  UNPARSEABLE_LINE_ITEM_ID,
+  UNPARSEABLE_LINE_ITEM_REF,
 }
 
-/** One line item that is not in the request; [lineItemId] is the Graphql gid, which Shopify's admin shows. */
-data class OmittedOrderLineItem(val lineItemId: String, val reason: OrderLineItemOmission)
+/** One line item that is not in the request; [lineItemRef] is the Graphql gid, which Shopify's admin shows. */
+data class OmittedOrderLineItem(val lineItemRef: String, val reason: OrderLineItemOmission)
 
 /** The request plus what the mapper left out of it, so the caller can log each omission with its reason. */
 data class MonolithOrderMapping(
@@ -40,7 +39,7 @@ data class MonolithOrderMapping(
  * Builds [CreateShopifyOrderRequest] from Shopify Admin Graphql [Order] (hydrated after a webhook).
  * Field names and JSON shape match the checked-in monolith contract (snake_case in wire format).
  *
- * The order is keyed by [orderId], which the caller read off the gid it loaded the snapshot with, rather than
+ * The order is keyed by [orderRef], which the caller read off the gid it loaded the snapshot with, rather than
  * re-derived from the snapshot: a snapshot without a readable id used to be sent as order `0`, and a made-up id
  * is worse than no order.
  *
@@ -49,7 +48,7 @@ data class MonolithOrderMapping(
  */
 fun mapOrderForMonolith(
   shopifySubdomain: String,
-  orderId: ShopifyOrderId,
+  orderRef: ShopifyOrderRef,
   order: Order,
 ): MonolithOrderMapping {
   val shipping = order.shippingAddress?.toDto() ?: ShippingAddress(
@@ -65,19 +64,19 @@ fun mapOrderForMonolith(
     phone = null,
   )
   val omitted = mutableListOf<OmittedOrderLineItem>()
-  fun omit(lineItemId: String, reason: OrderLineItemOmission): OrderLineItem? {
-    omitted += OmittedOrderLineItem(lineItemId, reason)
+  fun omit(lineItemRef: String, reason: OrderLineItemOmission): OrderLineItem? {
+    omitted += OmittedOrderLineItem(lineItemRef, reason)
     return null
   }
   val lineItems = order.lineItems.edges.mapNotNull { edge ->
     val li = edge.node
     val variant = li.variant ?: return@mapNotNull omit(li.id, OrderLineItemOmission.NO_VARIANT)
     val variantLegacy = variant.legacyResourceId.toLongOrNull()
-      ?: return@mapNotNull omit(li.id, OrderLineItemOmission.UNPARSEABLE_VARIANT_ID)
-    val lineId = legacyIdFromGid(li.id) ?: return@mapNotNull omit(li.id, OrderLineItemOmission.UNPARSEABLE_LINE_ITEM_ID)
+      ?: return@mapNotNull omit(li.id, OrderLineItemOmission.UNPARSEABLE_VARIANT_REF)
+    val lineRef = legacyIdFromGid(li.id) ?: return@mapNotNull omit(li.id, OrderLineItemOmission.UNPARSEABLE_LINE_ITEM_REF)
     OrderLineItem(
-      shopifyLineItemId = lineId,
-      productVariantId = variantLegacy,
+      shopifyLineItemRef = lineRef,
+      shopifyVariantRef = variantLegacy,
       quantity = li.quantity,
       // For its sibling line item types, Shopify documents `variantTitle` as null
       // for a product without distinct variants and for a custom line (which has no variant and is left out above).
@@ -86,7 +85,7 @@ fun mapOrderForMonolith(
       snapshotOfProductTitle = li.title,
       snapshotOfPriceAsString = shopifyMoneyAmountForWire(li.originalUnitPriceSet.shopMoney.amount),
       // Absent for a product deleted since the order; the monolith then holds the line only if it knows the variant.
-      shopifyProductId = li.product?.legacyResourceId?.toLongOrNull(),
+      shopifyProductRef = li.product?.legacyResourceId?.toLongOrNull(),
     )
   }
   val currency = order.totalPriceSet.shopMoney.currencyCode.name
@@ -97,10 +96,9 @@ fun mapOrderForMonolith(
   )
   val request = CreateShopifyOrderRequest(
     shopifySubdomain = shopifySubdomain,
-    shopifyOrderId = orderId.value,
+    shopifyOrderRef = orderRef.value,
     name = order.name,
     email = order.email,
-    fulfillmentStatus = order.displayFulfillmentStatus.toMonolithFulfillmentStatus(),
     createdAt = formatCreatedAtUtcZ(order.createdAt),
     shippingAddress = shipping,
     lineItems = lineItems,
@@ -133,28 +131,6 @@ internal fun resolveOrderTotalAsString(
   }.coerceAtLeast(0L)
   return minorUnitsToShopifyAmount(lineSumMinor, currencyCode)
 }
-
-/**
- * Monolith expects PascalCase fulfillment labels (`Fulfilled` / `Partial` / `Restocked`), or **`null`**
- * when nothing is shipped yet (do not send Graphql labels like `Unfulfilled`).
- */
-private fun OrderDisplayFulfillmentStatus.toMonolithFulfillmentStatus(): String? =
-  when (this) {
-    OrderDisplayFulfillmentStatus.FULFILLED -> "Fulfilled"
-
-    OrderDisplayFulfillmentStatus.PARTIALLY_FULFILLED,
-    OrderDisplayFulfillmentStatus.IN_PROGRESS -> "Partial"
-
-    OrderDisplayFulfillmentStatus.RESTOCKED -> "Restocked"
-
-    OrderDisplayFulfillmentStatus.UNFULFILLED,
-    OrderDisplayFulfillmentStatus.OPEN,
-    OrderDisplayFulfillmentStatus.ON_HOLD,
-    OrderDisplayFulfillmentStatus.SCHEDULED,
-    OrderDisplayFulfillmentStatus.PENDING_FULFILLMENT,
-    OrderDisplayFulfillmentStatus.REQUEST_DECLINED,
-    OrderDisplayFulfillmentStatus.__UNKNOWN_VALUE -> null
-  }
 
 private fun MailingAddress.toDto(): ShippingAddress =
   ShippingAddress(

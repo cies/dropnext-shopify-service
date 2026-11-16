@@ -13,8 +13,8 @@ class ValidateTrackingUpdateRequestTest {
   }
 
   @Test
-  fun `rejects non-positive shopify_order_id`() {
-    assert(validateTrackingUpdateRequest(trackingUpdateRequest(shopifyOrderId = -1L)) is RequestValidation.Invalid)
+  fun `rejects non-positive shopify_order_ref`() {
+    assert(validateTrackingUpdateRequest(trackingUpdateRequest(shopifyOrderRef = -1L)) is RequestValidation.Invalid)
   }
 
   @Test
@@ -25,7 +25,7 @@ class ValidateTrackingUpdateRequestTest {
 
   @Test
   fun `accumulates every error`() {
-    val result = validateTrackingUpdateRequest(trackingUpdateRequest(shopifyOrderId = 0L, trackingNumber = "", status = ""))
+    val result = validateTrackingUpdateRequest(trackingUpdateRequest(shopifyOrderRef = 0L, trackingNumber = "", status = ""))
     assert(result is RequestValidation.Invalid)
     assert((result as RequestValidation.Invalid).messages.size == 3)
   }

@@ -5,7 +5,7 @@ import dropnext.dss.domain.FulfillmentCancellation
 import dropnext.dss.domain.FulfillmentCancellationStatus
 import dropnext.dss.domain.ShipmentSync
 import dropnext.dss.domain.ShipmentSyncStatus
-import dropnext.dss.domain.ShopifyFulfillmentId
+import dropnext.dss.domain.ShopifyFulfillmentRef
 import dropnext.dss.domain.fulfillment.SkipReason
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.testutil.fixture.fulfillment
@@ -37,15 +37,15 @@ class BuildShipmentSyncReportTest {
     )
     val effected = MutationEffectReport(
       effects = listOf(
-        MutationEffect.Created(create(created), ShopifyFulfillmentId(4001L)),
+        MutationEffect.Created(create(created), ShopifyFulfillmentRef(4001L)),
         MutationEffect.Refused(create(refused), listOf("tracking number invalid")),
       ),
     )
     val report = buildShipmentSyncReport(shipments, plan, emptyList(), effected)
     val expected = listOf(
       ShipmentSync("TRK-NO-ROOM", ShipmentSyncStatus.Skipped(SkipReason.NO_ROOM)),
-      ShipmentSync("TRK-CREATED", ShipmentSyncStatus.Created(ShopifyFulfillmentId(4001L))),
-      ShipmentSync("TRK-DONE", ShipmentSyncStatus.AlreadyFulfilled(ShopifyFulfillmentId(3990L))),
+      ShipmentSync("TRK-CREATED", ShipmentSyncStatus.Created(ShopifyFulfillmentRef(4001L))),
+      ShipmentSync("TRK-DONE", ShipmentSyncStatus.AlreadyFulfilled(ShopifyFulfillmentRef(3990L))),
       ShipmentSync("TRK-REFUSED", ShipmentSyncStatus.Refused(listOf("tracking number invalid"))),
       ShipmentSync("TRK-UNKNOWN", ShipmentSyncStatus.Skipped(SkipReason.NOT_ON_ORDER)),
     )
@@ -60,12 +60,12 @@ class BuildShipmentSyncReportTest {
     val third = shipment(tracking = "TRK-3")
     val plan = plan(creates = listOf(create(first), create(second), create(third)))
     val effected = MutationEffectReport(
-      effects = listOf(MutationEffect.Created(create(first), ShopifyFulfillmentId(5001L))),
+      effects = listOf(MutationEffect.Created(create(first), ShopifyFulfillmentRef(5001L))),
       stop = MutationStop(create(second), ShopifyError.HttpError(503)),
     )
     val report = buildShipmentSyncReport(listOf(first, second, third), plan, emptyList(), effected)
     val expected = listOf(
-      ShipmentSync("TRK-1", ShipmentSyncStatus.Created(ShopifyFulfillmentId(5001L))),
+      ShipmentSync("TRK-1", ShipmentSyncStatus.Created(ShopifyFulfillmentRef(5001L))),
       ShipmentSync("TRK-2", ShipmentSyncStatus.Failed),
       ShipmentSync("TRK-3", ShipmentSyncStatus.NotAttempted),
     )
@@ -78,7 +78,7 @@ class BuildShipmentSyncReportTest {
     val spaced = shipment(tracking = " TRK-1 ")
     val plan = plan(creates = listOf(create(spaced)))
     val effected = MutationEffectReport(
-      effects = listOf(MutationEffect.Created(create(spaced), ShopifyFulfillmentId(5001L))),
+      effects = listOf(MutationEffect.Created(create(spaced), ShopifyFulfillmentRef(5001L))),
     )
     val report = buildShipmentSyncReport(listOf(spaced), plan, emptyList(), effected)
     assert(report.shipments.single().trackingNumber == " TRK-1 ")
@@ -101,10 +101,10 @@ class BuildShipmentSyncReportTest {
     val report = buildShipmentSyncReport(emptyList(), plan(), cancels, effected)
     val refusedStatus = FulfillmentCancellationStatus.Refused(listOf("cannot cancel"))
     val expected = listOf(
-      FulfillmentCancellation("TRK-OLD-1", ShopifyFulfillmentId(8001L), FulfillmentCancellationStatus.Canceled),
-      FulfillmentCancellation("TRK-OLD-2", ShopifyFulfillmentId(8002L), refusedStatus),
-      FulfillmentCancellation("TRK-OLD-3", ShopifyFulfillmentId(8003L), FulfillmentCancellationStatus.Failed),
-      FulfillmentCancellation("TRK-OLD-4", ShopifyFulfillmentId(8004L), FulfillmentCancellationStatus.NotAttempted),
+      FulfillmentCancellation("TRK-OLD-1", ShopifyFulfillmentRef(8001L), FulfillmentCancellationStatus.Canceled),
+      FulfillmentCancellation("TRK-OLD-2", ShopifyFulfillmentRef(8002L), refusedStatus),
+      FulfillmentCancellation("TRK-OLD-3", ShopifyFulfillmentRef(8003L), FulfillmentCancellationStatus.Failed),
+      FulfillmentCancellation("TRK-OLD-4", ShopifyFulfillmentRef(8004L), FulfillmentCancellationStatus.NotAttempted),
     )
     assert(report.cancellations == expected)
     assert(report.canceledCount == 1)
@@ -121,8 +121,8 @@ class BuildShipmentSyncReportTest {
     )
     val effected = MutationEffectReport(
       effects = listOf(
-        MutationEffect.Created(create(notifying, notify = true), ShopifyFulfillmentId(5001L)),
-        MutationEffect.Created(create(silent), ShopifyFulfillmentId(5002L)),
+        MutationEffect.Created(create(notifying, notify = true), ShopifyFulfillmentRef(5001L)),
+        MutationEffect.Created(create(silent), ShopifyFulfillmentRef(5002L)),
         MutationEffect.Refused(create(refusedNotifying, notify = true), listOf("tracking number invalid")),
       ),
     )
@@ -130,7 +130,7 @@ class BuildShipmentSyncReportTest {
     assert(report.notifiedCount == 1)
     assert(report.createdCount == 2)
     assert(report.refusedCount == 1)
-    assert(report.createdFulfillmentIds == listOf(ShopifyFulfillmentId(5001L), ShopifyFulfillmentId(5002L)))
+    assert(report.createdFulfillmentRefs == listOf(ShopifyFulfillmentRef(5001L), ShopifyFulfillmentRef(5002L)))
   }
 
   @Test
@@ -152,7 +152,7 @@ class BuildShipmentSyncReportTest {
     val stale = fulfillment(3985L, listOf("TRK-BLOCKED"))
     val plan = plan(blocked = listOf(BlockedShipment(blocked, stale)))
     val report = buildShipmentSyncReport(listOf(blocked), plan, emptyList(), MutationEffectReport(effects = emptyList()))
-    assert(report.shipments == listOf(ShipmentSync("TRK-BLOCKED", ShipmentSyncStatus.Blocked(ShopifyFulfillmentId(3985L)))))
+    assert(report.shipments == listOf(ShipmentSync("TRK-BLOCKED", ShipmentSyncStatus.Blocked(ShopifyFulfillmentRef(3985L)))))
     assert(report.blockedCount == 1)
   }
 
@@ -177,11 +177,11 @@ class BuildShipmentSyncReportTest {
     val second = shipment(tracking = "TRK-2")
     val plan = plan(creates = listOf(create(first), create(second)))
     val effected = MutationEffectReport(
-      effects = listOf(MutationEffect.Created(create(first), ShopifyFulfillmentId(5001L))),
+      effects = listOf(MutationEffect.Created(create(first), ShopifyFulfillmentRef(5001L))),
       stop = MutationStop(mutation = null, ShopifyError.TimedOut("syncing the shipments", 25.seconds)),
     )
     val report = buildShipmentSyncReport(listOf(first, second), plan, emptyList(), effected)
-    assert(report.shipments.map { it.status } == listOf(ShipmentSyncStatus.Created(ShopifyFulfillmentId(5001L)), ShipmentSyncStatus.NotAttempted))
+    assert(report.shipments.map { it.status } == listOf(ShipmentSyncStatus.Created(ShopifyFulfillmentRef(5001L)), ShipmentSyncStatus.NotAttempted))
   }
 
   @Test
@@ -211,8 +211,8 @@ class BuildShipmentSyncReportTest {
     notifyCustomer = notify,
   )
 
-  private fun cancel(fulfillmentId: Long, tracking: String) =
-    ShopifyMutation.FulfillmentCancel(ShopifyFulfillmentId(fulfillmentId), tracking)
+  private fun cancel(fulfillmentRef: Long, tracking: String) =
+    ShopifyMutation.FulfillmentCancel(ShopifyFulfillmentRef(fulfillmentRef), tracking)
 
   private fun skipped(shipment: Shipment, reason: SkipReason) = SkippedShipment(shipment, reason, emptyList())
 }

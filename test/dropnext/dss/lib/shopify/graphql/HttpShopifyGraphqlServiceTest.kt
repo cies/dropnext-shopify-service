@@ -4,10 +4,10 @@ import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.boot.config.Config
 import dropnext.dss.domain.ProductCount
-import dropnext.dss.domain.ShopifyFulfillmentEventId
-import dropnext.dss.domain.ShopifyFulfillmentId
+import dropnext.dss.domain.ShopifyFulfillmentEventRef
+import dropnext.dss.domain.ShopifyFulfillmentRef
 import dropnext.dss.domain.ShopifyRateBudget
-import dropnext.dss.domain.ShopifyShopId
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.domain.WebhookSubscriptionStatus
 import dropnext.dss.domain.fulfillment.PackageContent
 import dropnext.dss.lib.crypto.shopifyTokenFingerprint
@@ -50,7 +50,6 @@ import dropnext.graphql.generated.enums.CurrencyCode
 import dropnext.graphql.generated.enums.FulfillmentEventStatus
 import dropnext.graphql.generated.enums.FulfillmentOrderStatus
 import dropnext.graphql.generated.enums.FulfillmentStatus
-import dropnext.graphql.generated.enums.OrderDisplayFulfillmentStatus
 import dropnext.graphql.generated.enums.ProductStatus
 import dropnext.graphql.generated.enums.WebhookSubscriptionFormat
 import dropnext.graphql.generated.enums.WebhookSubscriptionTopic
@@ -144,7 +143,7 @@ class HttpShopifyGraphqlServiceTest {
   fun `shopIdentity answers the numeric shop id and the canonical domain`() = runBlocking {
     stubShopIdentity(id = "gid://shopify/Shop/9988", domain = "Acme.myshopify.com")
     val result = shopify.shopIdentity()
-    assert(result == Success(ShopIdentityInfo(shopId = ShopifyShopId(9988L), domain = ACME_SHOP)))
+    assert(result == Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP)))
   }
 
   @Test
@@ -199,8 +198,8 @@ class HttpShopifyGraphqlServiceTest {
       "GetProductById",
       """
       {"data":{"shop":{"currencyCode":"EUR"},"product":{
-        "legacyResourceId":"501","title":"Sample","description":"","descriptionHtml":"","vendor":"","productType":"",
-        "tags":[],"handle":"sample","status":"ACTIVE","publishedAt":null,
+        "legacyResourceId":"501","title":"Sample","description":"","vendor":"","productType":"",
+        "tags":[],"status":"ACTIVE","publishedAt":null,
         "createdAt":"2026-04-01T00:00:00Z","updatedAt":"2026-04-01T00:00:00Z",
         "media":{"pageInfo":{"hasNextPage":false},"edges":[
           {"node":{"__typename":"Video","id":"gid://shopify/Video/1"}},
@@ -238,7 +237,7 @@ class HttpShopifyGraphqlServiceTest {
       "GetProductById",
       GetProductById.Result(
         shop = GetProductByIdShop(currencyCode = CurrencyCode.EUR),
-        product = sampleProduct(variantId = "601"),
+        product = sampleProduct(variantRef = "601"),
       ),
       GetProductById.Result.serializer(),
     )
@@ -256,7 +255,7 @@ class HttpShopifyGraphqlServiceTest {
       "GetProductById",
       GetProductById.Result(
         shop = GetProductByIdShop(currencyCode = CurrencyCode.EUR),
-        product = sampleProduct(variantId = "701"),
+        product = sampleProduct(variantRef = "701"),
       ),
       GetProductById.Result.serializer(),
     )
@@ -292,7 +291,7 @@ class HttpShopifyGraphqlServiceTest {
       "GetProductById",
       GetProductById.Result(
         shop = GetProductByIdShop(currencyCode = CurrencyCode.EUR),
-        product = sampleProduct(variantId = "601", variantsCursor = "cursor-1"),
+        product = sampleProduct(variantRef = "601", variantsCursor = "cursor-1"),
       ),
       GetProductById.Result.serializer(),
     )
@@ -309,7 +308,7 @@ class HttpShopifyGraphqlServiceTest {
       "GetProductById",
       GetProductById.Result(
         shop = GetProductByIdShop(currencyCode = CurrencyCode.EUR),
-        product = sampleProduct(variantId = "601", moreMedia = true),
+        product = sampleProduct(variantRef = "601", moreMedia = true),
       ),
       GetProductById.Result.serializer(),
     )
@@ -356,9 +355,9 @@ class HttpShopifyGraphqlServiceTest {
   }
 
   @Test
-  fun `productVariantIdsPage reads the variants with their products and the next cursor`() = runBlocking {
+  fun `productVariantRefsPage reads the variants with their products and the next cursor`() = runBlocking {
     fake.stubRaw(
-      "GetProductVariantIdsPage",
+      "GetProductVariantRefsPage",
       """
       {"data":{"productVariants":{
         "pageInfo":{"hasNextPage":true,"endCursor":"eyJsYXN0X2lkIjo0NH0="},
@@ -369,10 +368,10 @@ class HttpShopifyGraphqlServiceTest {
       }}}
       """.trimIndent(),
     )
-    val page = shopify.productVariantIdsPage(first = 250, after = "previous").successValue()
+    val page = shopify.productVariantRefsPage(first = 250, after = "previous").successValue()
 
-    assert(page.entries.map { it.productVariantId.value } == listOf(44L, 45L))
-    assert(page.entries.all { it.productId.value == 8L })
+    assert(page.entries.map { it.productVariantRef.value } == listOf(44L, 45L))
+    assert(page.entries.all { it.productRef.value == 8L })
     assert(page.nextCursor == "eyJsYXN0X2lkIjo0NH0=")
     val variables = fake.calls.single().variables.jsonObject
     assert(variables["first"]?.jsonPrimitive?.int == 250)
@@ -381,12 +380,12 @@ class HttpShopifyGraphqlServiceTest {
 
   /** Shopify keeps a cursor on the last page too; answering it would make the walk ask for a page that is not there. */
   @Test
-  fun `productVariantIdsPage answers no cursor on the last page`() = runBlocking {
+  fun `productVariantRefsPage answers no cursor on the last page`() = runBlocking {
     fake.stubRaw(
-      "GetProductVariantIdsPage",
+      "GetProductVariantRefsPage",
       """{"data":{"productVariants":{"pageInfo":{"hasNextPage":false,"endCursor":"last"},"nodes":[]}}}""",
     )
-    val page = shopify.productVariantIdsPage(first = 250, after = null).successValue()
+    val page = shopify.productVariantRefsPage(first = 250, after = null).successValue()
 
     assert(page.nextCursor == null)
     assert(page.entries.isEmpty())
@@ -395,9 +394,9 @@ class HttpShopifyGraphqlServiceTest {
   }
 
   @Test
-  fun `productVariantIdsPage leaves out a variant whose id does not parse`() = runBlocking {
+  fun `productVariantRefsPage leaves out a variant whose id does not parse`() = runBlocking {
     fake.stubRaw(
-      "GetProductVariantIdsPage",
+      "GetProductVariantRefsPage",
       """
       {"data":{"productVariants":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[
         {"legacyResourceId":"not-a-number","product":{"legacyResourceId":"8"}},
@@ -405,22 +404,22 @@ class HttpShopifyGraphqlServiceTest {
       ]}}}
       """.trimIndent(),
     )
-    val page = shopify.productVariantIdsPage(first = 250, after = null).successValue()
+    val page = shopify.productVariantRefsPage(first = 250, after = null).successValue()
 
-    assert(page.entries.map { it.productVariantId.value } == listOf(45L))
+    assert(page.entries.map { it.productVariantRef.value } == listOf(45L))
   }
 
   @Test
   fun `the rate budget is read off the response envelope`() = runBlocking {
     fake.stubRaw(
-      "GetProductVariantIdsPage",
+      "GetProductVariantRefsPage",
       """
       {"data":{"productVariants":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}},
        "extensions":{"cost":{"requestedQueryCost":252,"actualQueryCost":12,
          "throttleStatus":{"maximumAvailable":2000.0,"currentlyAvailable":1988,"restoreRate":100.0}}}}
       """.trimIndent(),
     )
-    val page = shopify.productVariantIdsPage(first = 250, after = null).successValue()
+    val page = shopify.productVariantRefsPage(first = 250, after = null).successValue()
 
     // `currentlyAvailable` arrives as an integer here; the budget reads either.
     assert(page.rateBudget == ShopifyRateBudget(maximumAvailable = 2000.0, currentlyAvailable = 1988.0, restoreRate = 100.0))
@@ -452,8 +451,8 @@ class HttpShopifyGraphqlServiceTest {
       "GetProductById",
       """
       {"data":{"shop":{"currencyCode":"EUR"},"product":{
-        "legacyResourceId":"501","title":"Sample","description":"","descriptionHtml":"","vendor":"","productType":"",
-        "tags":[],"handle":"sample","status":"ACTIVE","publishedAt":null,
+        "legacyResourceId":"501","title":"Sample","description":"","vendor":"","productType":"",
+        "tags":[],"status":"ACTIVE","publishedAt":null,
         "createdAt":"2026-04-01T00:00:00Z","updatedAt":"2026-04-01T00:00:00Z",
         "media":{"pageInfo":{"hasNextPage":false},"edges":[]},
         "variants":{"pageInfo":{"hasNextPage":false},"edges":[]}
@@ -512,8 +511,8 @@ class HttpShopifyGraphqlServiceTest {
       ""","extensions":{"cost":{"throttleStatus":{"maximumAvailable":"lots","currentlyAvailable":1,"restoreRate":1}}}""",
     ).forEach { extensions ->
       fake.clear()
-      fake.stubRaw("GetProductVariantIdsPage", body(extensions))
-      val result = shopify.productVariantIdsPage(first = 250, after = null)
+      fake.stubRaw("GetProductVariantRefsPage", body(extensions))
+      val result = shopify.productVariantRefsPage(first = 250, after = null)
       assert(result is Success)
       assert(result.successValue().rateBudget == null)
     }
@@ -523,14 +522,14 @@ class HttpShopifyGraphqlServiceTest {
   @Test
   fun `a throttled answer carries the rate budget Shopify reported with it`() = runBlocking {
     fake.stubRaw(
-      "GetProductVariantIdsPage",
+      "GetProductVariantRefsPage",
       """
       {"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED"}}],
        "extensions":{"cost":{"requestedQueryCost":252,
          "throttleStatus":{"maximumAvailable":1000.0,"currentlyAvailable":12.0,"restoreRate":50.0}}}}
       """.trimIndent(),
     )
-    val result = shopify.productVariantIdsPage(first = 250, after = null)
+    val result = shopify.productVariantRefsPage(first = 250, after = null)
 
     val error = result.failureReason() as ShopifyError.GraphqlError
     assert(error.codes == listOf("THROTTLED"))
@@ -794,12 +793,12 @@ class HttpShopifyGraphqlServiceTest {
 
     val expected = listOf(
       ShopifyFulfillmentEvent(
-        ShopifyFulfillmentEventId(7002L),
+        ShopifyFulfillmentEventRef(7002L),
         FulfillmentEventStatus.OUT_FOR_DELIVERY,
         Instant.parse("2026-04-03T07:00:00Z"),
       ),
       ShopifyFulfillmentEvent(
-        ShopifyFulfillmentEventId(7001L),
+        ShopifyFulfillmentEventRef(7001L),
         FulfillmentEventStatus.IN_TRANSIT,
         Instant.parse("2026-04-02T08:30:00Z"),
       ),
@@ -940,13 +939,11 @@ class HttpShopifyGraphqlServiceTest {
     fake.stubRaw(
       "GetOrderForDss",
       rawOrderJson(
-        displayFulfillmentStatus = "A_STATUS_ADDED_LATER",
         fulfillmentOrderStatus = "A_STATUS_ADDED_LATER",
         fulfillments = """[{"id":"gid://shopify/Fulfillment/8000","status":"A_STATUS_ADDED_LATER","trackingInfo":[{"number":"1Z999"}]}]""",
       ),
     )
     val order = shopify.orderForDss("gid://shopify/Order/1001").successValue()
-    assert(order.displayFulfillmentStatus == OrderDisplayFulfillmentStatus.__UNKNOWN_VALUE)
     assert(order.fulfillmentOrders.edges.single().node.status == FulfillmentOrderStatus.__UNKNOWN_VALUE)
     assert(order.fulfillments.single().status == FulfillmentStatus.__UNKNOWN_VALUE)
   }
@@ -972,15 +969,15 @@ class HttpShopifyGraphqlServiceTest {
     )
     val result = shopify.createFulfillment(
       lines = listOf(
-        FulfillmentLine(fulfillmentOrderId = "gid://shopify/FulfillmentOrder/301", lineItemId = "gid://shopify/FulfillmentOrderLineItem/401", quantity = 1),
-        FulfillmentLine(fulfillmentOrderId = "gid://shopify/FulfillmentOrder/301", lineItemId = "gid://shopify/FulfillmentOrderLineItem/402", quantity = 2),
-        FulfillmentLine(fulfillmentOrderId = "gid://shopify/FulfillmentOrder/302", lineItemId = "gid://shopify/FulfillmentOrderLineItem/403", quantity = 1),
+        FulfillmentLine(fulfillmentOrderRef = "gid://shopify/FulfillmentOrder/301", lineItemRef = "gid://shopify/FulfillmentOrderLineItem/401", quantity = 1),
+        FulfillmentLine(fulfillmentOrderRef = "gid://shopify/FulfillmentOrder/301", lineItemRef = "gid://shopify/FulfillmentOrderLineItem/402", quantity = 2),
+        FulfillmentLine(fulfillmentOrderRef = "gid://shopify/FulfillmentOrder/302", lineItemRef = "gid://shopify/FulfillmentOrderLineItem/403", quantity = 1),
       ),
       tracking = FulfillmentTracking(company = "UPS", number = "1Z999", url = "https://track.example/1Z999"),
       notifyCustomer = false,
     )
-    assert(result == Success(ShopifyFulfillmentId(5001L)))
-    // Two fulfillment orders in, two groups out: Shopify rejects a duplicated fulfillmentOrderId. Each line keeps its
+    assert(result == Success(ShopifyFulfillmentRef(5001L)))
+    // Two fulfillment orders in, two groups out: Shopify rejects a duplicated fulfillmentOrderRef. Each line keeps its
     // own id and quantity, which is what decides which item Shopify marks as shipped.
     val expected = AppJson.parseToJsonElement(
       """
@@ -1026,7 +1023,7 @@ class HttpShopifyGraphqlServiceTest {
       tracking = FulfillmentTracking(company = "UPS", number = "1Z999", url = null),
       notifyCustomer = false,
     )
-    assert(result == Success(ShopifyFulfillmentId(7777L)))
+    assert(result == Success(ShopifyFulfillmentRef(7777L)))
   }
 
   /** No user error and no fulfillment is Shopify misbehaving: an upstream failure the monolith retries, not a `400` it drops. */
@@ -1107,7 +1104,7 @@ class HttpShopifyGraphqlServiceTest {
       happenedAt = "2026-04-02T08:30:00Z",
       message = "Left the sorting center",
     )
-    assert(result == Success(ShopifyFulfillmentEventId(7001L)))
+    assert(result == Success(ShopifyFulfillmentEventRef(7001L)))
     val input = fake.calls.single().variables.jsonObject["fulfillmentEvent"]!!.jsonObject
     assert(input["fulfillmentId"]?.jsonPrimitive?.content == "gid://shopify/Fulfillment/5001")
     assert(input["happenedAt"]?.jsonPrimitive?.content == "2026-04-02T08:30:00Z")
@@ -1458,7 +1455,7 @@ class HttpShopifyGraphqlServiceTest {
   @Test
   fun `shopIdentity answers a null shop id when the gid carries no number`() = runBlocking {
     stubShopIdentity(id = "gid://shopify/Shop/")
-    assert(shopify.shopIdentity().successValue().shopId == null)
+    assert(shopify.shopIdentity().successValue().shopRef == null)
   }
 
   /** The canonical domain is what the install remembers the shop under; an unparseable one must not lose the shop. */
@@ -1531,7 +1528,7 @@ class HttpShopifyGraphqlServiceTest {
       "ShopIdentity",
       """{"data":{"shop":{"id":"gid://shopify/Shop/1","myshopifyDomain":"acme.myshopify.com"}},"errors":[]}""",
     )
-    assert(shopify.shopIdentity().successValue().shopId == ShopifyShopId(1L))
+    assert(shopify.shopIdentity().successValue().shopRef == ShopifyShopRef(1L))
   }
 
   @Test
@@ -1662,8 +1659,8 @@ id: String = "gid://shopify/Shop/1", domain: String = "acme.myshopify.com") {
   private fun rawProductJson(status: String): String =
     """
     {"data":{"shop":{"currencyCode":"EUR"},"product":{
-      "legacyResourceId":"501","title":"Sample","description":"","descriptionHtml":"","vendor":"","productType":"",
-      "tags":[],"handle":"sample","status":"$status","publishedAt":null,
+      "legacyResourceId":"501","title":"Sample","description":"","vendor":"","productType":"",
+      "tags":[],"status":"$status","publishedAt":null,
       "createdAt":"2026-04-01T00:00:00Z","updatedAt":"2026-04-01T00:00:00Z",
       "media":{"pageInfo":{"hasNextPage":false},"edges":[]},
       "variants":{"pageInfo":{"hasNextPage":false},"edges":[]}
@@ -1671,7 +1668,6 @@ id: String = "gid://shopify/Shop/1", domain: String = "acme.myshopify.com") {
     """.trimIndent()
 
   private fun rawOrderJson(
-    displayFulfillmentStatus: String = "UNFULFILLED",
     fulfillmentOrderStatus: String = "OPEN",
     fulfillments: String = "[]",
   ): String =
@@ -1679,7 +1675,6 @@ id: String = "gid://shopify/Shop/1", domain: String = "acme.myshopify.com") {
     {"data":{"order":{
       "id":"gid://shopify/Order/1001","name":"#1001","email":null,"createdAt":"2026-04-25T10:30:00+00:00",
       "totalPriceSet":{"shopMoney":{"amount":"39.98","currencyCode":"USD"}},
-      "displayFulfillmentStatus":"$displayFulfillmentStatus",
       "shippingAddress":null,
       "lineItems":{"pageInfo":{"hasNextPage":false},"edges":[{"node":{
         "id":"gid://shopify/LineItem/201","quantity":2,"name":"T-Shirt - Blue","title":"T-Shirt",

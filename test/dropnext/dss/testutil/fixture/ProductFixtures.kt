@@ -20,7 +20,7 @@ import dropnext.graphql.generated.getproductbyid.SelectedOption
  * The `GetProductById` payload. Generated types carry many required fields, so a literal written
  * per test rots on the next schema bump — this is the one place that has to be updated then.
  *
- * [variantId] null builds a product with no variants, which is what the "nothing to upsert" paths
+ * [variantRef] null builds a product with no variants, which is what the "nothing to upsert" paths
  * need. [variants] replaces it for a product with several variants or one the case shapes itself.
  *
  * Both connections report a complete page unless a case says otherwise: a fixture that had more to load by default
@@ -29,31 +29,27 @@ import dropnext.graphql.generated.getproductbyid.SelectedOption
  */
 internal fun sampleProduct(
   legacyResourceId: String = "501",
-  variantId: String? = null,
+  variantRef: String? = null,
   title: String = "Sample",
   publishedAt: String? = "2026-04-01T00:00:00Z",
   status: ProductStatus = ProductStatus.ACTIVE,
   description: String = "",
-  descriptionHtml: String = "",
   vendor: String = "",
   productType: String = "",
   tags: List<String> = emptyList(),
-  handle: String = "sample",
   createdAt: String = "2026-04-01T00:00:00Z",
   updatedAt: String = "2026-04-01T00:00:00Z",
   media: List<Media> = emptyList(),
   moreMedia: Boolean = false,
-  variants: List<ProductVariant> = listOfNotNull(variantId?.let { sampleProductVariant(it) }),
+  variants: List<ProductVariant> = listOfNotNull(variantRef?.let { sampleProductVariant(it) }),
   variantsCursor: String? = null,
 ): Product = Product(
   legacyResourceId = legacyResourceId,
   title = title,
   description = description,
-  descriptionHtml = descriptionHtml,
   vendor = vendor,
   productType = productType,
   tags = tags,
-  handle = handle,
   status = status,
   publishedAt = publishedAt,
   createdAt = createdAt,
@@ -69,29 +65,27 @@ internal fun sampleProduct(
 )
 
 internal fun sampleProductVariant(
-  variantId: String,
+  variantRef: String,
   title: String = "Default",
   price: String = "10.00",
-  sku: String? = "SKU-$variantId",
-  barcode: String? = null,
+  sku: String? = "SKU-$variantRef",
   selectedOptions: List<SelectedOption> = emptyList(),
   media: List<Media> = emptyList(),
 ): ProductVariant = ProductVariant(
-  legacyResourceId = variantId,
+  legacyResourceId = variantRef,
   title = title,
   sku = sku,
-  barcode = barcode,
   price = price,
   selectedOptions = selectedOptions,
   media = MediaConnection2(edges = media.map { MediaEdge(node = it) }),
 )
 
 /**
- * One page of a product as `productById` answers it: [variantIds] on this page, and [nextCursor] when Shopify has more.
+ * One page of a product as `productById` answers it: [variantRefs] on this page, and [nextCursor] when Shopify has more.
  * The pages of one product share its header, as Shopify's do.
  */
 internal fun sampleProductPage(
-  variantIds: List<Long>,
+  variantRefs: List<Long>,
   nextCursor: String? = null,
   legacyResourceId: String = "501",
   shopCurrencyCode: String = "EUR",
@@ -99,7 +93,7 @@ internal fun sampleProductPage(
 ): ShopProduct = ShopProduct(
   product = sampleProduct(
     legacyResourceId = legacyResourceId,
-    variants = variantIds.map { sampleProductVariant(it.toString()) },
+    variants = variantRefs.map { sampleProductVariant(it.toString()) },
     variantsCursor = nextCursor,
   ),
   shopCurrencyCode = shopCurrencyCode,

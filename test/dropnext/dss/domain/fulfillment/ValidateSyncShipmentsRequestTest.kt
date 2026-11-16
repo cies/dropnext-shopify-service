@@ -11,9 +11,9 @@ import org.junit.jupiter.api.Test
 class ValidateSyncShipmentsRequestTest {
 
   @Test
-  fun `rejects non-positive shopify_order_id`() {
-    val result = validateSyncShipmentsRequest(syncRequest(shopifyOrderId = 0L, shipments = listOf(validShipment())))
-    assert(result == RequestValidation.Invalid(listOf("invalid shopify_order_id: must be positive")))
+  fun `rejects non-positive shopify_order_ref`() {
+    val result = validateSyncShipmentsRequest(syncRequest(shopifyOrderRef = 0L, shipments = listOf(validShipment())))
+    assert(result == RequestValidation.Invalid(listOf("invalid shopify_order_ref: must be positive")))
   }
 
   /** An order whose shipments are all gone is still synced; the answer is an empty report, not a refusal. */
@@ -44,9 +44,9 @@ class ValidateSyncShipmentsRequestTest {
 
   @Test
   fun `rejects zero quantity line item`() {
-    val shipment = validShipment().copy(lineItems = listOf(ShipmentLineItem(productVariantId = 101L, quantity = 0)))
+    val shipment = validShipment().copy(lineItems = listOf(ShipmentLineItem(shopifyVariantRef = 101L, quantity = 0)))
     val result = validateSyncShipmentsRequest(syncRequest(shipments = listOf(shipment)))
-    assert(result == RequestValidation.Invalid(listOf("line item quantity must be positive (variant_id=101)")))
+    assert(result == RequestValidation.Invalid(listOf("line item quantity must be positive (variant_ref=101)")))
   }
 
   @Test
@@ -83,17 +83,17 @@ class ValidateSyncShipmentsRequestTest {
   fun `accumulates multiple errors instead of short-circuiting on the first`() {
     val result = validateSyncShipmentsRequest(
       syncRequest(
-        shopifyOrderId = 0L,
+        shopifyOrderRef = 0L,
         shipments = listOf(
           validShipment().copy(trackingNumber = "  "),
-          validShipment().copy(lineItems = listOf(ShipmentLineItem(productVariantId = 101L, quantity = 0))),
+          validShipment().copy(lineItems = listOf(ShipmentLineItem(shopifyVariantRef = 101L, quantity = 0))),
         ),
       ),
     )
     val expected = listOf(
-      "invalid shopify_order_id: must be positive",
+      "invalid shopify_order_ref: must be positive",
       "shipments[0] tracking_number is required",
-      "line item quantity must be positive (variant_id=101)",
+      "line item quantity must be positive (variant_ref=101)",
     )
     assert(result == RequestValidation.Invalid(expected))
   }

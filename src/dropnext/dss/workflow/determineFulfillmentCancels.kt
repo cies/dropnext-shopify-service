@@ -3,8 +3,8 @@ package dropnext.dss.workflow
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.contract.Shipment
-import dropnext.dss.domain.ShopifyFulfillmentId
-import dropnext.dss.domain.ShopifyOrderId
+import dropnext.dss.domain.ShopifyFulfillmentRef
+import dropnext.dss.domain.ShopifyOrderRef
 import dropnext.dss.domain.fulfillment.CancelPlan
 import dropnext.dss.domain.fulfillment.CancelReason
 import dropnext.dss.domain.fulfillment.KeptStaleFulfillment
@@ -32,7 +32,7 @@ private val log = KotlinLogging.logger {}
  * counts on, then [contentChangedCancels] of the plan that knows which of the first wave Shopify refused.
  * A fulfillment whose gid carries no numeric id cannot be named in a mutation; it is in [unsendableCancels] instead.
  * [goneFulfillments] are the ones Shopify no longer has, which cannot be canceled either.
- * Both stay in the way of their number, like a cancel Shopify refuses.
+ * Both stay in the way of their tracking number, like a cancel Shopify refuses.
  */
 data class CancelDecision(
   val order: Order,
@@ -42,7 +42,7 @@ data class CancelDecision(
   val retiredTrackingNumbers: List<String>,
   val contents: Map<String, PackageContent>,
 ) {
-  val goneFulfillmentIds: Set<String> = goneFulfillments.map { it.id }.toSet()
+  val goneFulfillmentRefs: Set<String> = goneFulfillments.map { it.id }.toSet()
 
   val retiredCancels: List<ShopifyMutation.FulfillmentCancel> = mutationsOf(CancelReason.RETIRED)
 
@@ -60,7 +60,7 @@ data class CancelDecision(
 }
 
 private fun PlannedCancel.mutationOrNull(): ShopifyMutation.FulfillmentCancel? =
-  legacyIdFromGid(fulfillment.id)?.let { ShopifyMutation.FulfillmentCancel(ShopifyFulfillmentId(it), trackingNumber) }
+  legacyIdFromGid(fulfillment.id)?.let { ShopifyMutation.FulfillmentCancel(ShopifyFulfillmentRef(it), trackingNumber) }
 
 /**
  * The decision again, with the cancels Shopify refused in the first wave left out: they stay live and give back no
@@ -68,24 +68,24 @@ private fun PlannedCancel.mutationOrNull(): ShopifyMutation.FulfillmentCancel? =
  * line it logs per cancel it had to drop.
  */
 fun refitCancels(
-  shopifyOrderId: ShopifyOrderId,
+  shopifyOrderRef: ShopifyOrderRef,
   decision: CancelDecision,
-  refusedFulfillmentIds: Set<String>,
+  refusedFulfillmentRefs: Set<String>,
 ): CancelDecision {
-  if (refusedFulfillmentIds.isEmpty()) return decision
+  if (refusedFulfillmentRefs.isEmpty()) return decision
   val refitted = decision.copy(
     plan = planCancels(
       order = decision.order,
       shipments = decision.shipments,
       retiredTrackingNumbers = decision.retiredTrackingNumbers,
       contents = decision.contents,
-      uncancelableFulfillmentIds = decision.goneFulfillmentIds + refusedFulfillmentIds,
+      uncancelableFulfillmentRefs = decision.goneFulfillmentRefs + refusedFulfillmentRefs,
     ),
   )
   val keptBefore = decision.plan.keptStale.map { it.fulfillment.id }.toSet()
   refitted.plan.keptStale
     .filterNot { it.fulfillment.id in keptBefore }
-    .forEach { logKeptStale(shopifyOrderId, it) }
+    .forEach { logKeptStale(shopifyOrderRef, it) }
   return refitted
 }
 
@@ -96,13 +96,13 @@ fun refitCancels(
  */
 suspend fun determineFulfillmentCancels(
   shopifyGqlService: ShopifyGraphqlService,
-  shopifyOrderId: ShopifyOrderId,
+  shopifyOrderRef: ShopifyOrderRef,
   shipments: List<Shipment>,
   retiredTrackingNumbers: List<String>,
   budget: ShipmentSyncBudget,
 ): ShopifyResult<CancelDecision> {
   if (!budget.allowsAnotherCall()) return Failure(budget.timedOut())
-  val order = when (val loaded = shopifyGqlService.orderForDss(orderGid(shopifyOrderId))) {
+  val order = when (val loaded = shopifyGqlService.orderForDss(orderGid(shopifyOrderRef))) {
     is Failure -> return loaded
     is Success -> loaded.value
   }
@@ -111,21 +111,21 @@ suspend fun determineFulfillmentCancels(
   val gone = mutableListOf<Fulfillment>()
   fulfillmentsToCompare(order, shipments, retiredTrackingNumbers).forEach { fulfillment ->
     if (!budget.allowsAnotherCall()) return Failure(budget.timedOut())
-    val fulfillmentId = legacyIdFromGid(fulfillment.id)
+    val fulfillmentRef = legacyIdFromGid(fulfillment.id)
     when (val loaded = shopifyGqlService.fulfillmentContent(fulfillment.id)) {
       is Success -> contents[fulfillment.id] = loaded.value
       is Failure -> when (val cause = loaded.reason) {
         is ShopifyError.Truncated -> {
           log.warn {
-            "sync-shipments content unknown orderId=$shopifyOrderId fulfillmentId=$fulfillmentId error=${cause.message}"
+            "sync-shipments content unknown orderRef=$shopifyOrderRef fulfillmentRef=$fulfillmentRef error=${cause.message}"
           }
           contents[fulfillment.id] = PackageContent.Unknown
         }
         // Shopify keeps a canceled fulfillment, so an id the order listed a moment ago and Shopify does not have is
         // an anomaly. The order snapshot is the better evidence: the fulfillment is left alone, and whoever has its
-        // number is reported blocked rather than given a second fulfillment for it.
+        // tracking number is reported blocked rather than given a second fulfillment for it.
         is ShopifyError.NotFound -> {
-          log.warn { "sync-shipments fulfillment gone orderId=$shopifyOrderId fulfillmentId=$fulfillmentId" }
+          log.warn { "sync-shipments fulfillment gone orderRef=$shopifyOrderRef fulfillmentRef=$fulfillmentRef" }
           gone += fulfillment
         }
         else -> return loaded
@@ -134,34 +134,34 @@ suspend fun determineFulfillmentCancels(
   }
 
   val plan = planCancels(order, shipments, retiredTrackingNumbers, contents, gone.map { it.id }.toSet())
-  logDecisions(shopifyOrderId, plan)
+  logDecisions(shopifyOrderRef, plan)
   return Success(CancelDecision(order, plan, gone, shipments, retiredTrackingNumbers, contents))
 }
 
 /** Kept rather than canceled, so the package keeps its tracking events; each run checks again. */
-private fun logKeptStale(shopifyOrderId: ShopifyOrderId, kept: KeptStaleFulfillment) {
+private fun logKeptStale(shopifyOrderRef: ShopifyOrderRef, kept: KeptStaleFulfillment) {
   val shortLines = kept.shortLines.joinToString(", ", "[", "]") {
-    "variant=${it.productVariantId}:asked=${it.asked}:available=${it.available}"
+    "variant=${it.shopifyVariantRef}:asked=${it.asked}:available=${it.available}"
   }
   log.warn {
-    "sync-shipments kept stale fulfillment orderId=$shopifyOrderId tracking=${kept.trackingNumber} " +
-      "fulfillmentId=${legacyIdFromGid(kept.fulfillment.id)} reason=replacement_does_not_fit short=$shortLines"
+    "sync-shipments kept stale fulfillment orderRef=$shopifyOrderRef tracking=${kept.trackingNumber} " +
+      "fulfillmentRef=${legacyIdFromGid(kept.fulfillment.id)} reason=replacement_does_not_fit short=$shortLines"
   }
 }
 
-private fun logDecisions(shopifyOrderId: ShopifyOrderId, plan: CancelPlan) {
+private fun logDecisions(shopifyOrderRef: ShopifyOrderRef, plan: CancelPlan) {
   plan.cancels.forEach { cancel ->
     log.info {
-      "sync-shipments cancel orderId=$shopifyOrderId tracking=${cancel.trackingNumber} " +
-        "fulfillmentId=${legacyIdFromGid(cancel.fulfillment.id)} reason=${cancel.reason.name.lowercase()}"
+      "sync-shipments cancel orderRef=$shopifyOrderRef tracking=${cancel.trackingNumber} " +
+        "fulfillmentRef=${legacyIdFromGid(cancel.fulfillment.id)} reason=${cancel.reason.name.lowercase()}"
     }
   }
-  plan.keptStale.forEach { logKeptStale(shopifyOrderId, it) }
+  plan.keptStale.forEach { logKeptStale(shopifyOrderRef, it) }
   // Only a fulfillment made by hand carries two tracking numbers; a human decides what it should hold.
   plan.keptShared.forEach { kept ->
     log.warn {
-      "sync-shipments kept stale fulfillment orderId=$shopifyOrderId tracking=${kept.retiredTrackingNumber} " +
-        "fulfillmentId=${legacyIdFromGid(kept.fulfillment.id)} reason=${kept.reason.name.lowercase()} " +
+      "sync-shipments kept stale fulfillment orderRef=$shopifyOrderRef tracking=${kept.retiredTrackingNumber} " +
+        "fulfillmentRef=${legacyIdFromGid(kept.fulfillment.id)} reason=${kept.reason.name.lowercase()} " +
         "liveTracking=${kept.liveTrackingNumbers}"
     }
   }

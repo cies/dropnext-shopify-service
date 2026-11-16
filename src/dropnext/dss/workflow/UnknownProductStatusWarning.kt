@@ -16,11 +16,11 @@ private val log = KotlinLogging.logger {}
 class UnknownProductStatusWarning(private val apiVersion: String) {
   private val warned = AtomicBoolean(false)
 
-  fun warnIfUnknown(productId: String, mapping: MonolithProductMapping) {
+  fun warnIfUnknown(productRef: String, mapping: MonolithProductMapping) {
     if (!mapping.hasUnknownStatus || !warned.compareAndSet(false, true)) return
     log.warn {
       "Shopify product status unknown to this build, mapped to draft; later products are not logged " +
-        "product_id=$productId api_version=$apiVersion"
+        "productRef=$productRef apiVersion=$apiVersion"
     }
   }
 }

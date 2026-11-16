@@ -9,9 +9,9 @@ import dropnext.dss.dssDependencies
 import dropnext.dss.dssModule
 import dropnext.dss.lib.slf4j.METHOD_MDC_KEY
 import dropnext.dss.lib.slf4j.ROUTE_MDC_KEY
+import dropnext.dss.lib.slf4j.SHOPIFY_WEBHOOK_REF_MDC_KEY
 import dropnext.dss.lib.slf4j.TOPIC_MDC_KEY
 import dropnext.dss.lib.slf4j.TRACE_ID_MDC_KEY
-import dropnext.dss.lib.slf4j.WEBHOOK_ID_MDC_KEY
 import dropnext.dss.path.Paths
 import dropnext.dss.testutil.fixture.testConfig
 import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
@@ -191,10 +191,10 @@ class InstallCallLoggingTest {
 
       val sent = eventsMentioning(recorded, "handler sent topic=true").single().mdcPropertyMap
       assert(sent[TOPIC_MDC_KEY] == "orders/create")
-      assert(sent[WEBHOOK_ID_MDC_KEY] == "wh-1")
+      assert(sent[SHOPIFY_WEBHOOK_REF_MDC_KEY] == "wh-1")
       val notSent = eventsMentioning(recorded, "handler sent topic=false").single().mdcPropertyMap
       assert(TOPIC_MDC_KEY !in notSent)
-      assert(WEBHOOK_ID_MDC_KEY !in notSent)
+      assert(SHOPIFY_WEBHOOK_REF_MDC_KEY !in notSent)
     }
   }
 
@@ -221,7 +221,7 @@ class InstallCallLoggingTest {
 
       val mdc = eventsMentioning(recorded, "handler saw long headers").single().mdcPropertyMap
       assert(mdc[TOPIC_MDC_KEY] == "t".repeat(MAX_TRACE_ID_LENGTH))
-      assert(mdc[WEBHOOK_ID_MDC_KEY] == "w".repeat(MAX_TRACE_ID_LENGTH))
+      assert(mdc[SHOPIFY_WEBHOOK_REF_MDC_KEY] == "w".repeat(MAX_TRACE_ID_LENGTH))
     }
   }
 }

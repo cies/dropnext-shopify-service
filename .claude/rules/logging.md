@@ -27,9 +27,11 @@ unless configured, which is how the monolith does it too.
   never refused), 16 hex characters otherwise, echoed as `X-Trace-Id` on every response. The monolith client carries
   the client-side `CallId` plugin, which forwards it as `X-Trace-Id` from the coroutine context; nothing reads the
   MDC to do so.
-- **The rest of a request's context** travels the same way, under MDC keys shared with the monolith
-  (`lib/slf4j/mdc.kt`), so one Logflare query returns both services' lines. `route` (the path, never the query string)
-  and `method` are on every line of a call; `topic` and `webhook_id` (the `X-Shopify-Topic` and `X-Shopify-Webhook-Id`
+- **The rest of a request's context** travels the same way, under the MDC keys of `lib/slf4j/mdc.kt`. Of these only
+  `trace_id` is a value the monolith logs too, which is what makes one Logflare query return both services' lines;
+  `route` and `method` are spelled as the monolith's keys of the same name, and the rest are this service's own.
+  `route` (the path, never the query string) and `method` are on every line of a call; `topic` and
+  `shopify_webhook_ref` (spelled as the monolith's contract key for it; the `X-Shopify-Topic` and `X-Shopify-Webhook-Id`
   headers as sent, cut to the trace id's 64 characters, since they are unverified until the HMAC is) on every line of a
   webhook delivery, the HMAC rejection's included. All four are `CallLogging` providers in `installCallLogging`.
   `shop` (the normalized host) is set where each handler resolves the shop, through `withMdcEntries`, the one way to add
@@ -45,7 +47,7 @@ unless configured, which is how the monolith does it too.
 Quieting a noisy library belongs in `logback.xml` next to the two that are already there.
 
 ## Logging conventions
-Shared with the monolith, so a line from either service reads the same way in Logflare.
+Mostly shared with the monolith, so a line from either service reads much the same way in Logflare.
 
 - **One logger per file**: `private val log = KotlinLogging.logger {}`, lambda-style calls (`log.info { … }`,
   `log.warn(e) { … }`), never a `LoggerFactory.getLogger` outside the Logflare wiring in `app.kt`.
@@ -54,7 +56,11 @@ Shared with the monolith, so a line from either service reads the same way in Lo
   instead. Nor do the mappers: they answer what the caller logs (`MonolithOrderMapping`, `MonolithProductMapping`).
   Workflows and handlers log; `lib` logs only its own failures.
 - **Messages are prose with `key=value` detail**, e.g. `Webhook verified topic=orders/create bodyBytes=812`; a value
-  the MDC already carries (the trace id, the shop, the route) is never interpolated. A line logged where the MDC has
+  the MDC already carries (the trace id, the shop, the route, the webhook ref) is never interpolated.
+- **Detail keys are camelCase, MDC keys snake_case**: a key in a message is `productRef=`, `tookMs=`,
+  `requiredScopes=`, and one that holds a Shopify gid says so (`orderGid=`, `subscriptionGid=`), never a bare `id=`.
+  An MDC key is a Logflare field, spelled as the monolith spells its fields: `trace_id`, `shopify_webhook_ref`.
+  Values stay as they are (`reason=budget_exhausted`, `error=monolith_409`). A line logged where the MDC has
   no `shop`, such as the warm-up's, names the shop in its message.
 - **Levels**: `error` for what needs a human (a bug, an upstream down), `warn` for a refused request or a failed
   optional step, `info` for one line per meaningful event, never per loop iteration. The root level is `INFO`

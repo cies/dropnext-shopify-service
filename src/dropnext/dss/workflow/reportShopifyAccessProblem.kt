@@ -52,8 +52,8 @@ suspend fun reportShopifyAccessProblem(
       if (error.needsDeploy) {
         val scopes = error.requiredScopeHandles.joinToString(",")
         log.error {
-          "Shopify access problem not reported reason=scope_not_requested required_scopes=$scopes " +
-            "observed_during=\"$observedDuring\"; a deploy has to add the scope to the install"
+          "Shopify access problem not reported reason=scope_not_requested requiredScopes=$scopes " +
+            "observedDuring=\"$observedDuring\"; a deploy has to add the scope to the install"
         }
         return
       }
@@ -64,11 +64,11 @@ suspend fun reportShopifyAccessProblem(
     }
     else -> return
   }
-  val detail = "kind=${request.kind} observed_during=\"$observedDuring\""
+  val detail = "kind=${request.kind} observedDuring=\"$observedDuring\""
   val answered = if (within.isPositive()) withTimeoutOrNull(within) { monolith.postShopifyAccessProblem(request) } else null
   when (answered) {
     null -> log.warn { "Shopify access problem not reported reason=budget_exhausted $detail" }
-    is Success -> log.info { "Shopify access problem reported $detail first_report=${answered.value.firstReport}" }
+    is Success -> log.info { "Shopify access problem reported $detail firstReport=${answered.value.firstReport}" }
     is Failure -> logMonolithFailure("postShopifyAccessProblem", answered.reason, detail)
   }
 }

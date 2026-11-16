@@ -42,7 +42,7 @@ suspend fun effectShopifyMutations(
 private suspend fun ShopifyGraphqlService.send(mutation: ShopifyMutation): ShopifyResult<MutationEffect> =
   when (mutation) {
     is ShopifyMutation.FulfillmentCancel ->
-      when (val canceled = cancelFulfillment(fulfillmentGid(mutation.fulfillmentId))) {
+      when (val canceled = cancelFulfillment(fulfillmentGid(mutation.fulfillmentRef))) {
         is Failure -> canceled
         is Success -> Success(MutationEffect.Canceled(mutation))
       }
@@ -50,8 +50,8 @@ private suspend fun ShopifyGraphqlService.send(mutation: ShopifyMutation): Shopi
     is ShopifyMutation.FulfillmentCreate -> {
       val tracking = FulfillmentTracking(
         company = mutation.trackingCompany,
-        // Trimmed here, not in the plan, which keeps the number as the monolith sent it to key its report.
-        // Every comparison trims it, and Shopify builds its tracking link from the number as sent.
+        // Trimmed here, not in the plan, which keeps the tracking number as the monolith sent it to key its report.
+        // Every comparison trims it, and Shopify builds its tracking link from the tracking number as sent.
         number = mutation.trackingNumber.trim(),
         url = mutation.trackingUrl,
       )

@@ -1,8 +1,10 @@
 package dropnext.dss.handler
 
 import dropnext.dss.contract.CreateShopifyOrderRequest
+import dropnext.dss.contract.StoreUninstallRequest
+import dropnext.dss.contract.StoreUninstallResponse
 import dropnext.dss.contract.UpsertProductVariantsRequest
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.lib.monolith.CreateOrderOutcome
 import dropnext.dss.lib.monolith.MonolithResult
 import dropnext.dss.lib.monolith.MonolithService
@@ -57,8 +59,11 @@ private class WriteTrackingMonolithService(private val delegate: MonolithService
   override suspend fun upsertProductVariants(request: UpsertProductVariantsRequest): MonolithResult<UpsertedProductVariants> =
     write { delegate.upsertProductVariants(request) }
 
-  override suspend fun deleteProductVariants(shopifySubdomain: String, productId: ShopifyProductId): MonolithResult<Int> =
-    write { delegate.deleteProductVariants(shopifySubdomain, productId) }
+  override suspend fun deleteProductVariants(shopifySubdomain: String, productRef: ShopifyProductRef): MonolithResult<Int> =
+    write { delegate.deleteProductVariants(shopifySubdomain, productRef) }
+
+  override suspend fun postStoreUninstall(request: StoreUninstallRequest): MonolithResult<StoreUninstallResponse> =
+    write { delegate.postStoreUninstall(request) }
 
   private inline fun <T> write(block: () -> T): T {
     writeStarted = true

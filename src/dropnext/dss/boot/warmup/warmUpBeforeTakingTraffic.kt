@@ -98,7 +98,7 @@ private suspend fun checkMonolithAcceptsOurKey(monolith: MonolithService, shop: 
     is Success -> WarmUpStepOutcome.Ok()
     is Failure -> {
       val error = result.reason
-      logMonolithFailure("getStore", error, "warm_up=true subdomain=${shop.subdomainOnly}")
+      logMonolithFailure("getStore", error, "warmUp=true subdomain=${shop.subdomainOnly}")
       if (error is MonolithError.Rejected && error.status == 401) WarmUpStepOutcome.Rejected(error.errorLabel)
       else WarmUpStepOutcome.Failed(error.errorLabel)
     }
@@ -129,10 +129,10 @@ private fun logAtLevelOf(outcomes: List<WarmUpStepOutcome>, line: String) = when
 }
 
 internal fun WarmUpOutboundReport.logLine(): String =
-  "Warm-up outbound done took_ms=$tookMillis check_monolith_accepts_our_key=${monolithAcceptsOurKey.logFragment()}"
+  "Warm-up outbound done tookMs=$tookMillis checkMonolithAcceptsOurKey=${monolithAcceptsOurKey.logFragment()}"
 
 internal fun WarmUpInboundReport.logLine(): String =
-  "Warm-up inbound done took_ms=$tookMillis webhook=${webhook.logFragment()}"
+  "Warm-up inbound done tookMs=$tookMillis webhook=${webhook.logFragment()}"
 
 private fun WarmUpStepOutcome.logFragment(): String = when (this) {
   is WarmUpStepOutcome.Ok -> detail

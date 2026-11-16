@@ -56,7 +56,7 @@ fun WebhookRegistrationReport.toShopifyWebhookRegistrationSummary(): ShopifyWebh
 private fun WebhookRegistrationReport.topicRows(): List<ShopifyWebhookTopicRow> =
   topics.map { row ->
     // Left out when empty, as the rows have always been answered; the contract reads an absent list as `[]`.
-    val stale = row.stale.map { StaleShopifyWebhookRow(id = it.id, uri = it.uri) }.takeIf { it.isNotEmpty() }
+    val stale = row.stale.map { StaleShopifyWebhookRow(shopifyWebhookSubscriptionRef = it.id, uri = it.uri) }.takeIf { it.isNotEmpty() }
     when (val status = row.status) {
       is WebhookTopicStatus.Active -> addressRow(row.topic, "active", status.subscription, stale)
       is WebhookTopicStatus.Added -> addressRow(row.topic, "added", status.subscription, stale)
@@ -77,7 +77,7 @@ private fun addressRow(
   status: String,
   subscription: WebhookSubscriptionStatus,
   stale: List<StaleShopifyWebhookRow>?,
-) = ShopifyWebhookTopicRow(topic, status, id = subscription.id, uri = subscription.uri, stale = stale)
+) = ShopifyWebhookTopicRow(topic, status, shopifyWebhookSubscriptionRef = subscription.id, uri = subscription.uri, stale = stale)
 
 private fun deliveryComparisonRow(
   topic: String,
@@ -88,7 +88,7 @@ private fun deliveryComparisonRow(
 ) = ShopifyWebhookTopicRow(
   topic = topic,
   status = status,
-  id = subscription.id,
+  shopifyWebhookSubscriptionRef = subscription.id,
   uri = subscription.uri,
   includeFields = subscription.includeFields,
   expectedIncludeFields = expectedIncludeFields,
@@ -105,5 +105,5 @@ private fun WebhookRegistrationReport.obsoleteRows(): List<ObsoleteShopifyWebhoo
       is ObsoleteSubscriptionRemoval.Deleted -> "deleted"
       is ObsoleteSubscriptionRemoval.Failed -> "delete_failed"
     }
-    ObsoleteShopifyWebhookRow(topic = row.subscription.topic, id = row.subscription.id, status = status)
+    ObsoleteShopifyWebhookRow(topic = row.subscription.topic, shopifyWebhookSubscriptionRef = row.subscription.id, status = status)
   }

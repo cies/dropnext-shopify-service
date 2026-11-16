@@ -4,11 +4,13 @@ import dev.forkhandles.result4k.Result
 import dropnext.dss.contract.CreateShopifyOrderRequest
 import dropnext.dss.contract.ShopifyAccessProblemRequest
 import dropnext.dss.contract.ShopifyAccessProblemResponse
+import dropnext.dss.contract.StoreUninstallRequest
+import dropnext.dss.contract.StoreUninstallResponse
 import dropnext.dss.contract.UpdateStoreApiKeyRequest
 import dropnext.dss.contract.UpsertProductVariantsRequest
 import dropnext.dss.domain.ShopifyAdminToken
-import dropnext.dss.domain.ShopifyProductId
-import dropnext.dss.domain.ShopifyShopId
+import dropnext.dss.domain.ShopifyProductRef
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.domain.StoreId
 
 
@@ -34,16 +36,23 @@ interface MonolithService {
   suspend fun upsertProductVariants(request: UpsertProductVariantsRequest): MonolithResult<UpsertedProductVariants>
 
   /**
-   * `DELETE` to [OutBoundMonolithPaths.productVariants] with `?shopify_subdomain=…&product_id=…` — soft-delete the
+   * `DELETE` to [OutBoundMonolithPaths.productVariants] with `?shopify_subdomain=…&shopify_product_ref=…` — soft-delete the
    * variants of a product that no longer exists in Shopify. Answers the deleted count.
    */
-  suspend fun deleteProductVariants(shopifySubdomain: String, productId: ShopifyProductId): MonolithResult<Int>
+  suspend fun deleteProductVariants(shopifySubdomain: String, productRef: ShopifyProductRef): MonolithResult<Int>
 
   /**
    * `POST` to [OutBoundMonolithPaths.storesShopifyAccessProblems] — Shopify refused the token or a scope for a store, so
    * the monolith can flag it and tell the retailer. A store the monolith does not know is a `404` [MonolithError.Rejected].
    */
   suspend fun postShopifyAccessProblem(request: ShopifyAccessProblemRequest): MonolithResult<ShopifyAccessProblemResponse>
+
+  /**
+   * `POST` to [OutBoundMonolithPaths.storesUninstalls] — the app was uninstalled from a shop, so the monolith
+   * disconnects its store. Idempotent: a redelivery, a stale uninstall and an unknown shop are a `200` too, answered
+   * `disconnected: false`.
+   */
+  suspend fun postStoreUninstall(request: StoreUninstallRequest): MonolithResult<StoreUninstallResponse>
 }
 
 /** What every [MonolithService] call returns. */
@@ -85,6 +94,6 @@ data class UpsertedProductVariants(val upserted: Int, val deleted: Int)
 
 data class MonolithStore(
   val storeId: StoreId,
-  val shopifyShopId: ShopifyShopId,
+  val shopifyShopRef: ShopifyShopRef,
   val apiKey: ShopifyAdminToken?,
 )

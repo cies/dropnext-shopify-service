@@ -22,4 +22,18 @@ class ShopDomainFromWebhookTest {
     assert(shopDomainFromWebhook(null, null) == null)
     assert(shopDomainFromWebhook("", "!!!") == null)
   }
+
+  @Test
+  fun `an app_uninstalled names its shop in the body's myshopify_domain`() {
+    val shop = shopDomainFromAppUninstalledWebhook("""{"id":548380009,"myshopify_domain":"Acme.myshopify.com"}""")
+    assert(shop?.normalizedShopifyHost == "acme.myshopify.com")
+  }
+
+  /** `domain` is the storefront's host, a custom domain as often as not, so it never stands in. */
+  @Test
+  fun `an app_uninstalled without a myshopify_domain names no shop`() {
+    assert(shopDomainFromAppUninstalledWebhook("""{"id":548380009,"domain":"acme.myshopify.com"}""") == null)
+    assert(shopDomainFromAppUninstalledWebhook("""{"id":548380009}""") == null)
+    assert(shopDomainFromAppUninstalledWebhook("!!!") == null)
+  }
 }

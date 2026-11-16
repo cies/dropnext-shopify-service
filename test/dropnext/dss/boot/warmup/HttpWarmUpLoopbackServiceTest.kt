@@ -35,7 +35,7 @@ class HttpWarmUpLoopbackServiceTest {
       assert(request.contentType()?.startsWith("application/json") == true)
       assert(request.headers["X-Shopify-Topic"] == listOf("orders/updated"))
       assert(request.headers["X-Shopify-Shop-Domain"] == listOf("acme.myshopify.com"))
-      assert(request.headers["X-Shopify-Webhook-Id"] == listOf(WARM_UP_WEBHOOK_ID))
+      assert(request.headers["X-Shopify-Webhook-Id"] == listOf(WARM_UP_WEBHOOK_REF))
       assert(request.headers["X-Trace-Id"] == listOf("trace-warm-up"))
       assert(request.body.isNotBlank())
       assert(request.headers["X-Shopify-Hmac-Sha256"] == listOf(base64HmacSha256(TEST_APP_SECRET, request.body.toByteArray())))

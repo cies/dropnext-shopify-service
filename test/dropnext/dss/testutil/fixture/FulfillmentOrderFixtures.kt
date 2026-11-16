@@ -18,15 +18,15 @@ internal fun diagramCrossFoOrder(): Order {
   val fo1 =
     openFulfillmentOrder(
       foId = 301L,
-      lineItemId = 401L,
-      variantId = 1L,
+      lineItemRef = 401L,
+      variantRef = 1L,
       remaining = 5,
     )
   val fo2 =
     openFulfillmentOrder(
       foId = 302L,
-      lineItemId = 402L,
-      variantId = 5L,
+      lineItemRef = 402L,
+      variantRef = 5L,
       remaining = 5,
     )
   return minimalOrder().copy(
@@ -44,28 +44,28 @@ internal fun diagramCrossFoShipment(): Shipment =
     trackingCompany = "UPS",
     trackingUrl = null,
     lineItems = listOf(
-      ShipmentLineItem(productVariantId = 1L, quantity = 1),
-      ShipmentLineItem(productVariantId = 5L, quantity = 1),
+      ShipmentLineItem(shopifyVariantRef = 1L, quantity = 1),
+      ShipmentLineItem(shopifyVariantRef = 5L, quantity = 1),
     ),
   )
 
 internal fun openFulfillmentOrder(
-  variantId: Long,
+  variantRef: Long,
   remaining: Int,
   foId: Long = 301L,
-  lineItemId: Long = 401L,
+  lineItemRef: Long = 401L,
   status: FulfillmentOrderStatus = FulfillmentOrderStatus.OPEN,
 ): FulfillmentOrder =
   FulfillmentOrder(
     id = "gid://shopify/FulfillmentOrder/$foId",
     status = status,
-    lineItems = foLineItemConnection(variantId, remaining, lineItemId),
+    lineItems = foLineItemConnection(variantRef, remaining, lineItemRef),
   )
 
 internal fun foLineItemConnection(
-  variantId: Long,
+  variantRef: Long,
   remaining: Int,
-  lineItemId: Long = 401L,
+  lineItemRef: Long = 401L,
 ): FulfillmentOrderLineItemConnection =
   FulfillmentOrderLineItemConnection(
     pageInfo = COMPLETE_PAGE,
@@ -74,9 +74,9 @@ internal fun foLineItemConnection(
         FulfillmentOrderLineItemEdge(
           node =
             FulfillmentOrderLineItem(
-              id = "gid://shopify/FulfillmentOrderLineItem/$lineItemId",
+              id = "gid://shopify/FulfillmentOrderLineItem/$lineItemRef",
               remainingQuantity = remaining,
-              variant = ProductVariant(legacyResourceId = variantId.toString()),
+              variant = ProductVariant(legacyResourceId = variantRef.toString()),
             ),
         ),
       ),

@@ -6,7 +6,7 @@ import dropnext.dss.domain.MonolithPersistOutcome
 import dropnext.dss.domain.ProductCount
 import dropnext.dss.domain.ShopifyAccessScope
 import dropnext.dss.domain.ShopifyAdminToken
-import dropnext.dss.domain.ShopifyShopId
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.domain.StoreId
 import dropnext.dss.domain.WebhookTopicStatus
 import dropnext.dss.lib.shopify.graphql.ShopIdentityInfo
@@ -47,13 +47,13 @@ class InstallShopTest {
     val tokens = InMemoryShopTokenStore()
     val monolith = FakeMonolithService().apply { putStoreApiKeyStoreId = 4242L }
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopId = ShopifyShopId(9988L), domain = ACME_SHOP))
+      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
       productCountResult = Success(ProductCount(count = 3, isExact = true))
     }
     val report = installShop(shopify, monolith, tokens, installedToken, everyScope, CALLBACK_URL)
 
     assert(report.shop == ACME_SHOP)
-    assert(report.shopId == ShopifyShopId(9988L))
+    assert(report.shopRef == ShopifyShopRef(9988L))
     assert(report.productCount == ProductCount(count = 3, isExact = true))
     assert(report.monolithPersist == MonolithPersistOutcome.Persisted(StoreId(4242L)))
     assert(tokens.cached(ACME_SHOP) == installedToken)
@@ -64,14 +64,14 @@ class InstallShopTest {
   fun `a clean install persists the granted token and the shop id under the shop's subdomain`() = runBlocking {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopId = ShopifyShopId(9988L), domain = ACME_SHOP))
+      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
     }
     installShop(shopify, monolith, InMemoryShopTokenStore(), installedToken, everyScope, CALLBACK_URL)
 
     val persisted = monolith.putStoreApiKeyCalls.single()
     assert(persisted.shopifySubdomain == "acme")
     assert(persisted.apiKey == installedToken.value)
-    assert(persisted.shopifyShopId == 9988L)
+    assert(persisted.shopifyShopRef == 9988L)
   }
 
   /** The grant travels with the token, so the monolith can clear a store's need for re-authorization, or keep it. */
@@ -106,7 +106,7 @@ class InstallShopTest {
     }
     val report = installShop(shopify, FakeMonolithService(), tokens, installedToken, everyScope, CALLBACK_URL)
 
-    assert(report.shopId == null)
+    assert(report.shopRef == null)
     assert(report.shop == ACME_SHOP)
     assert(tokens.cached(ACME_SHOP) == installedToken)
   }
@@ -120,7 +120,7 @@ class InstallShopTest {
     }
     installShop(shopify, monolith, InMemoryShopTokenStore(), installedToken, everyScope, CALLBACK_URL)
 
-    assert(monolith.putStoreApiKeyCalls.single().shopifyShopId == null)
+    assert(monolith.putStoreApiKeyCalls.single().shopifyShopRef == null)
   }
 
   /** The monolith's own message is the one detail the page may show: it says nothing of the hosts in between. */
@@ -210,7 +210,7 @@ class InstallShopTest {
     val tokens = InMemoryShopTokenStore()
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopId = ShopifyShopId(9988L), domain = canonical))
+      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = canonical))
     }
 
     val report = installShop(shopify, monolith, tokens, installedToken, everyScope, CALLBACK_URL)

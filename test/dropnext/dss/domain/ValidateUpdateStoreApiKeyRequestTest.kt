@@ -8,9 +8,9 @@ class ValidateUpdateStoreApiKeyRequestTest {
 
   private fun request(
     shopifySubdomain: String = "acme",
-    shopifyShopId: Long? = 99L,
+    shopifyShopRef: Long? = 99L,
     apiKey: String = "shpat_test",
-  ) = UpdateStoreApiKeyRequest(shopifySubdomain = shopifySubdomain, shopifyShopId = shopifyShopId, apiKey = apiKey)
+  ) = UpdateStoreApiKeyRequest(shopifySubdomain = shopifySubdomain, shopifyShopRef = shopifyShopRef, apiKey = apiKey)
 
   private fun messagesOf(validation: RequestValidation): List<String> =
     (validation as RequestValidation.Invalid).messages
@@ -22,8 +22,8 @@ class ValidateUpdateStoreApiKeyRequestTest {
 
   /** Null is how the DSS says it could not learn the id; the monolith then keeps the one it has. */
   @Test
-  fun `a null shopify_shop_id is valid`() {
-    assert(validateUpdateStoreApiKeyRequest(request(shopifyShopId = null)) == RequestValidation.Valid)
+  fun `a null shopify_shop_ref is valid`() {
+    assert(validateUpdateStoreApiKeyRequest(request(shopifyShopRef = null)) == RequestValidation.Valid)
   }
 
   @Test
@@ -38,14 +38,14 @@ class ValidateUpdateStoreApiKeyRequestTest {
 
   /** Zero was the old sentinel for "unknown"; a caller still sending it has to be told, not silently stored. */
   @Test
-  fun `a zero or negative shopify_shop_id is refused`() {
-    assert(messagesOf(validateUpdateStoreApiKeyRequest(request(shopifyShopId = 0L))).single().startsWith("invalid shopify_shop_id"))
-    assert(messagesOf(validateUpdateStoreApiKeyRequest(request(shopifyShopId = -5L))).single().startsWith("invalid shopify_shop_id"))
+  fun `a zero or negative shopify_shop_ref is refused`() {
+    assert(messagesOf(validateUpdateStoreApiKeyRequest(request(shopifyShopRef = 0L))).single().startsWith("invalid shopify_shop_ref"))
+    assert(messagesOf(validateUpdateStoreApiKeyRequest(request(shopifyShopRef = -5L))).single().startsWith("invalid shopify_shop_ref"))
   }
 
   @Test
   fun `every problem is reported together`() {
-    val messages = messagesOf(validateUpdateStoreApiKeyRequest(request(shopifySubdomain = " ", shopifyShopId = 0L, apiKey = "")))
+    val messages = messagesOf(validateUpdateStoreApiKeyRequest(request(shopifySubdomain = " ", shopifyShopRef = 0L, apiKey = "")))
     assert(messages.size == 3)
   }
 }

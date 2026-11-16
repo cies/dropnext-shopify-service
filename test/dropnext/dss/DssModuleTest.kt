@@ -77,7 +77,7 @@ class DssModuleTest {
   fun `an unauthenticated monolith route is refused before the handler runs`() {
     val shopify = FakeShopifyGraphqlService()
     withDssApp(testDependencies(shopify = shopify)) { client ->
-      val r = client.postJson(Paths.syncShipmentsWithFulfillments, """{"shopify_subdomain":"acme","shopify_order_id":1,"shipments":[]}""")
+      val r = client.postJson(Paths.syncShipmentsWithFulfillments, """{"shopify_subdomain":"acme","shopify_order_ref":1,"shipments":[]}""")
       assert(r.status == HttpStatusCode.Unauthorized)
       assert(r.headers["WWW-Authenticate"] == "Bearer realm=dss-internal")
       assert(shopify.orderForDssCalls.isEmpty())
@@ -101,7 +101,7 @@ class DssModuleTest {
           header("X-Shopify-Hmac-Sha256", base64HmacSha256(TEST_APP_SECRET, body.toByteArray(StandardCharsets.UTF_8)))
           setBody(body)
         }
-        client.putJson(Paths.storesApiKey, """{"shopify_subdomain":"acme","api_key":"${ADMIN_TOKEN.value}","shopify_shop_id":99}""") {
+        client.putJson(Paths.storesApiKey, """{"shopify_subdomain":"acme","api_key":"${ADMIN_TOKEN.value}","shopify_shop_ref":99}""") {
           header("Authorization", "Bearer $TEST_MONOLITH_TO_DSS_API_KEY")
         }
         client.get("${Paths.storesShopifyStatus}?shopify_subdomain=acme")
@@ -133,7 +133,7 @@ class DssModuleTest {
         httpClient = testHttpClient(),
       )
       withDssApp(deps, authenticateAsMonolith = true) { client ->
-        val r = client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", shopifyShopId = 99L, apiKey = "shpat_x")) {
+        val r = client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", shopifyShopRef = 99L, apiKey = "shpat_x")) {
           header("X-Trace-Id", "trace-from-the-monolith")
         }
         assert(r.status == HttpStatusCode.OK)
@@ -159,7 +159,7 @@ class DssModuleTest {
         httpClient = testHttpClient(),
       )
       val minted = withDssApp(deps, authenticateAsMonolith = true) { client ->
-        client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", shopifyShopId = 99L, apiKey = "shpat_x")).headers["X-Trace-Id"]
+        client.putJson(Paths.storesApiKey, UpdateStoreApiKeyRequest(shopifySubdomain = "acme", shopifyShopRef = 99L, apiKey = "shpat_x")).headers["X-Trace-Id"]
       }
       assert(minted != null)
       assert(monolithServer.requests.single().headers["X-Trace-Id"] == listOf(minted))

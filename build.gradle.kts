@@ -320,6 +320,12 @@ tasks.graphqlGenerateClient {
   // (`graphqlIntrospectSchema graphqlGenerateClient`) Gradle needs the order spelled out. Not a
   // `dependsOn`: that is exactly the build-time network call this arrangement removes.
   mustRunAfter(tasks.graphqlIntrospectSchema)
+
+  // Generate from scratch: the plugin writes its classes without removing what an earlier run wrote, so the classes of a
+  // deleted query would stay behind to compile. Worse, the task is cacheable, and a run stores its whole output directory
+  // in the build cache, leftovers included, so even a `clean` build would get them back.
+  val generatedClientDir = outputDirectory
+  doFirst { generatedClientDir.get().asFile.deleteRecursively() }
 }
 
 private val openApiSpecFile: File =

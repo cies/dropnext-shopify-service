@@ -3,7 +3,7 @@ package dropnext.dss.workflow
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.domain.ShopDomain
-import dropnext.dss.domain.ShopifyProductId
+import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.lib.monolith.MonolithService
 import dropnext.dss.lib.monolith.logMonolithFailure
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -19,15 +19,15 @@ private val log = KotlinLogging.logger {}
 suspend fun deleteShopifyProductFromMonolith(
   monolith: MonolithService,
   shop: ShopDomain,
-  productId: ShopifyProductId,
+  productRef: ShopifyProductRef,
 ): WebhookMirrorOutcome {
-  return when (val result = monolith.deleteProductVariants(shop.subdomainOnly, productId)) {
+  return when (val result = monolith.deleteProductVariants(shop.subdomainOnly, productRef)) {
     is Success -> {
-      log.info { "Monolith delete variants ok: ${result.value} deleted productId=$productId" }
+      log.info { "Monolith delete variants ok: ${result.value} deleted productRef=$productRef" }
       WebhookMirrorOutcome.Mirrored
     }
     is Failure -> {
-      logMonolithFailure("deleteProductVariants", result.reason, "productId=$productId")
+      logMonolithFailure("deleteProductVariants", result.reason, "productRef=$productRef")
       WebhookMirrorOutcome.MonolithFailed(result.reason)
     }
   }

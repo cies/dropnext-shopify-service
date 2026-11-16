@@ -3,8 +3,8 @@ package dropnext.dss.workflow
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.contract.TrackingUpdateRequest
-import dropnext.dss.domain.ShopifyFulfillmentEventId
-import dropnext.dss.domain.ShopifyOrderId
+import dropnext.dss.domain.ShopifyFulfillmentEventRef
+import dropnext.dss.domain.ShopifyOrderRef
 import dropnext.dss.domain.fulfillment.liveFulfillmentsWithTrackingNumber
 import dropnext.dss.lib.shopify.graphql.ParsedFulfillmentStatus
 import dropnext.dss.lib.shopify.graphql.ShopifyError
@@ -36,7 +36,7 @@ private val log = KotlinLogging.logger {}
 suspend fun syncShopifyTrackingEvent(
   shopify: ShopifyGraphqlService,
   payload: TrackingUpdateRequest,
-): ShopifyResult<ShopifyFulfillmentEventId> {
+): ShopifyResult<ShopifyFulfillmentEventRef> {
   val status = when (val parsed = ParsedFulfillmentStatus.parseFulfillmentEventStatus(payload.status)) {
     is ParsedFulfillmentStatus.Known -> parsed.value
     is ParsedFulfillmentStatus.Unknown ->
@@ -45,14 +45,14 @@ suspend fun syncShopifyTrackingEvent(
   // The request validation refuses such a time already; this keeps a direct caller from a parse exception.
   val happenedAt = runCatching { OffsetDateTime.parse(payload.happenedAt).toInstant() }.getOrNull()
     ?: return Failure(ShopifyError.UserError(listOf("unreadable happened_at: ${payload.happenedAt}")))
-  val shopifyOrderId = ShopifyOrderId(payload.shopifyOrderId)
-  val order = when (val loaded = shopify.orderForDss(orderGid(shopifyOrderId))) {
+  val shopifyOrderRef = ShopifyOrderRef(payload.shopifyOrderRef)
+  val order = when (val loaded = shopify.orderForDss(orderGid(shopifyOrderRef))) {
     is Failure -> return loaded
     is Success -> loaded.value
   }
   val fulfillmentGid = liveFulfillmentsWithTrackingNumber(order, payload.trackingNumber).firstOrNull()?.id
     ?: return Failure(
-      ShopifyError.NotFound("no fulfillment with tracking number ${payload.trackingNumber} on order $shopifyOrderId"),
+      ShopifyError.NotFound("no fulfillment with tracking number ${payload.trackingNumber} on order $shopifyOrderRef"),
     )
   // A failed read fails the call, so the monolith retries it: creating the event blind would bring the duplicate back.
   val existing = when (val events = shopify.fulfillmentEvents(fulfillmentGid)) {
@@ -60,8 +60,8 @@ suspend fun syncShopifyTrackingEvent(
     is Success -> events.value.firstOrNull { it.isSameCheckpoint(status, happenedAt) }
   }
   if (existing != null) {
-    val fulfillmentId = legacyIdFromGid(fulfillmentGid) ?: fulfillmentGid
-    log.info { "Tracking event already on fulfillment fulfillmentId=$fulfillmentId eventId=${existing.id} status=$status" }
+    val fulfillmentRef = legacyIdFromGid(fulfillmentGid) ?: fulfillmentGid
+    log.info { "Tracking event already on fulfillment fulfillmentRef=$fulfillmentRef eventRef=${existing.id} status=$status" }
     return Success(existing.id)
   }
   // Whether Shopify keeps, rounds or cuts a fraction is not documented, and a rounded one would never match again.

@@ -143,7 +143,7 @@ private suspend fun registerScanned(
     log.warn { "Webhook registration failed topic=${row.topic} ${failureLogDetail(row.status as WebhookTopicStatus.Unsuccessful)}" }
   }
   report.topics.forEach { row ->
-    row.stale.forEach { log.warn { "Webhook subscription stale topic=${row.topic} uri=${it.uri} id=${it.id}" } }
+    row.stale.forEach { log.warn { "Webhook subscription stale topic=${row.topic} uri=${it.uri} subscriptionGid=${it.id}" } }
   }
   log.info {
     "Webhooks registered active=${report.activeCount} added=${report.addedCount} updated=${report.updatedCount} " +
@@ -160,11 +160,11 @@ private suspend fun deleteObsoleteSubscription(
   val subscription = obsolete.subscription
   val removal = when (val deleted = shopify.deleteWebhookSubscription(subscription.id)) {
     is Success -> {
-      log.info { "Webhook subscription deleted topic=${subscription.topic} id=${subscription.id} reason=topic_not_handled" }
+      log.info { "Webhook subscription deleted topic=${subscription.topic} subscriptionGid=${subscription.id} reason=topic_not_handled" }
       ObsoleteSubscriptionRemoval.Deleted
     }
     is Failure -> {
-      log.warn { "Webhook subscription deletion failed topic=${subscription.topic} id=${subscription.id} error=${deleted.reason.message}" }
+      log.warn { "Webhook subscription deletion failed topic=${subscription.topic} subscriptionGid=${subscription.id} error=${deleted.reason.message}" }
       ObsoleteSubscriptionRemoval.Failed(deleted.reason.message)
     }
   }
@@ -186,12 +186,12 @@ private suspend fun repointOrRegister(
 
   return when (val repointed = updateSubscription(shopify, topic, candidate.id, callbackUrl)) {
     is Success -> {
-      log.info { "Webhook subscription repointed topic=${row.topic} id=${candidate.id} previousUri=${candidate.uri}" }
+      log.info { "Webhook subscription repointed topic=${row.topic} subscriptionGid=${candidate.id} previousUri=${candidate.uri}" }
       row.copy(status = WebhookTopicStatus.Repointed(repointed.value, previousUri = candidate.uri), stale = row.stale - candidate)
     }
     is Failure -> {
       log.warn {
-        "Webhook subscription repoint failed topic=${row.topic} id=${candidate.id} previousUri=${candidate.uri} " +
+        "Webhook subscription repoint failed topic=${row.topic} subscriptionGid=${candidate.id} previousUri=${candidate.uri} " +
           failureLogDetail(repointed.reason)
       }
       row.copy(status = registerSubscription(shopify, topic, callbackUrl))
@@ -206,10 +206,10 @@ private suspend fun repointOrRegister(
 private suspend fun updateSubscription(
   shopify: ShopifyGraphqlService,
   topic: ShopifyWebhookTopic,
-  subscriptionId: String,
+  subscriptionRef: String,
   callbackUrl: String,
 ): Result<WebhookSubscriptionStatus, WebhookTopicStatus.Unsuccessful> {
-  val answered = when (val answer = shopify.updateWebhookSubscription(subscriptionId, callbackUrl, topic.includeFields)) {
+  val answered = when (val answer = shopify.updateWebhookSubscription(subscriptionRef, callbackUrl, topic.includeFields)) {
     is Success -> answer.value
     is Failure -> return Failure(WebhookTopicStatus.Failed(answer.reason.message))
   }

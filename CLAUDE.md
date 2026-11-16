@@ -95,7 +95,8 @@ a token.
   with, through `respondContract`); `ArchitectureTest` forbids an ad-hoc `Json {}` elsewhere.
 - **Results**: [result4k](https://github.com/fork-handles/forkhandles/tree/trunk/result4k) `Result<T, E>`: every
   outbound call answers `ShopifyResult<T>` or `MonolithResult<T>`; see "Error handling".
-- **Logging**: kotlin-logging over Logback, with a per-request `trace_id` in the MDC; see `.claude/rules/logging.md`.
+- **Logging**: kotlin-logging over Logback, with a per-request `trace_id` in the MDC; message detail keys are camelCase
+  (`productRef=`, `tookMs=`), MDC keys snake_case (`trace_id`, `shopify_webhook_ref`); see `.claude/rules/logging.md`.
 - **Testing**: JUnit 5 with Kotlin power-assert, Konsist for architecture tests, hand-written fakes (no mocking library).
 
 ## Project structure
@@ -104,7 +105,7 @@ a token.
 ├── app.kt                       # `main`: reads `Config` (env + `.env`), builds the dependency graph, starts the server with `dssModule`
 ├── dssModule.kt                 # `Application.dssModule(deps, warmUp)`: the one composition root — plugins, the warm-up trigger and every route family
 ├── dependencies.kt              # `DssDependencies` + `dssDependencies(config, …)`: the whole object graph, built once; tests override collaborators
-├── boot/                        # What the process starts with and does before taking traffic: `config/` (`Config.from(env)`, the `.env` reader) and `warmup/` (the warm-up, `Readiness`)
+├── boot/                        # What the process starts with and does before taking traffic: `config/` (`Config.from(env)`, the `.env` reader, the `DROPNEXT_SECRETS_JSON` expansion) and `warmup/` (the warm-up, `Readiness`)
 ├── domain/                      # The vocabulary every layer shares, depending on nothing of ours: `ShopDomain`, ids and secrets (value classes), access scopes, the install reports
 │   └── fulfillment/             # Pure logic over an order snapshot: the open-line index, the fulfillment-order matcher, a package's content and the cancel plan, request validation
 ├── handler/                     # Ktor handlers, one `*Handlers` class per route family: resolve the shop, call a workflow, map its answer (`toDssError`) onto the response
@@ -118,7 +119,7 @@ a token.
     ├── monolith/                # `MonolithService` + `HttpMonolithService`, error-body parsing, failure logging; `drift/` is the build's contract-copy comparison
     ├── json/                    # `AppJson`, `MonolithJson` and `ContractJson`
     ├── crypto/                  # The one HMAC-SHA256 and constant-time compare
-    ├── slf4j/                   # The MDC keys shared with the monolith, `currentTraceId()`, `withMdcEntries`
+    ├── slf4j/                   # The MDC keys (`trace_id` is the one the monolith shares), `currentTraceId()`, `withMdcEntries`
     ├── logflare/                # `LogflareAppender` and `LogflareBatchSender`
     └── ktor/                    # One `install*` function per plugin, `DssError` + `respondError`, `respondContract`, HTTP client builders
 
@@ -140,7 +141,7 @@ DropNext does not model Shopify's fulfillment orders. It supplies every order li
 currency match an active quotation for the retailer, wherever Shopify routes that line. Fulfillment orders exist in
 this service only because Shopify's fulfillment API is built on them: the shipment sync reads them live from Shopify
 when it creates fulfillments, and matches by variant because the monolith names shipment lines by
-`product_variant_id`, not by Shopify line id. Nothing on the order-ingest side needs to know which fulfillment order
+`shopify_variant_ref`, not by Shopify line id. Nothing on the order-ingest side needs to know which fulfillment order
 holds a line; do not add precision there.
 
 ## Where the subsystems are described
@@ -250,6 +251,10 @@ General rules, everywhere:
 - Pay attention to naming: a function returning a collection should have a plural name, a function returning a single
   item should have a singular name, etc.
 - Prefer improving a name (to make it self-documenting) over adding a doc comment.
+- **An `Id` is DropNext's, a `Ref` another system's**: the monolith's ids (`StoreId`, `store_id`, `trace_id`) are
+  `Id`/`_id`, Shopify's are `Ref`/`_ref` (`ShopifyOrderRef`, `shopify_variant_ref`), in types, names, contract keys
+  and log keys alike. Shopify's own names stay Shopify's (its Graphql types and queries, webhook headers and payload
+  keys, OAuth's `client_id`). `ArchitectureTest` checks the value classes and the contract copy's keys.
 - **Graphql casing** in our own identifiers, log strings and documentation: `Graphql` (PascalCase, e.g.
   `GraphqlClientCache`), `Gql` (short PascalCase, e.g. `GqlClient`) or `gql` (camelCase / lowercase, e.g. `gqlClient`,
   `gql-schema`). **Never** `GraphQL` or `GraphQl`. Third-party types like
@@ -271,7 +276,7 @@ Files and types:
   an `*Outcome` (`MonolithPersistOutcome`). Errors are the sealed `ShopifyError`, `MonolithError` and `OAuthError`,
   nothing else; a workflow that stops part-way may wrap its error with the report of what it did
   (`StoppedShipmentSync`).
-- **Secrets and ids** are value classes in `domain/` (`ShopifyAdminToken`, `MonolithToDssApiKey`, `ShopifyOrderId`, …); a
+- **Secrets and ids** are value classes in `domain/` (`ShopifyAdminToken`, `MonolithToDssApiKey`, `ShopifyOrderRef`, …); a
   `String` token or a `Long` id only exists on the contract DTOs and is wrapped at the handler boundary.
 - **Paths**: inbound constants live in `Paths`; outbound path objects are `OutBound<Target>…Paths`.
 - **Tests**: `<SourceFile>Test.kt` in the mirrored package (see `.claude/rules/tests.md`).

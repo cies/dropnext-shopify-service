@@ -29,7 +29,7 @@ class ToShopifyStoreStatusRowsTest {
 
   @Test
   fun `an active, added or updated topic is named with the subscription's id and address`() {
-    val expected = ShopifyWebhookTopicRow(topic = "ORDERS_CREATE", status = "active", id = ours.id, uri = ours.uri)
+    val expected = ShopifyWebhookTopicRow(topic = "ORDERS_CREATE", status = "active", shopifyWebhookSubscriptionRef = ours.id, uri = ours.uri)
     assert(rowFor(WebhookTopicStatus.Active(ours)) == expected)
     assert(rowFor(WebhookTopicStatus.Added(ours)) == expected.copy(status = "added"))
     assert(rowFor(WebhookTopicStatus.Updated(ours)) == expected.copy(status = "updated"))
@@ -49,7 +49,7 @@ class ToShopifyStoreStatusRowsTest {
     val expected = ShopifyWebhookTopicRow(
       topic = "ORDERS_CREATE",
       status = "mismatched",
-      id = subscription.id,
+      shopifyWebhookSubscriptionRef = subscription.id,
       uri = subscription.uri,
       includeFields = emptyList(),
       expectedIncludeFields = expectedFields,
@@ -85,7 +85,7 @@ class ToShopifyStoreStatusRowsTest {
       ),
     )
     val rows = report.toShopifyStoreStatusRows().webhooks
-    assert(rows[0].stale == listOf(StaleShopifyWebhookRow(id = stale.id, uri = "https://old.example/webhooks/shopify")))
+    assert(rows[0].stale == listOf(StaleShopifyWebhookRow(shopifyWebhookSubscriptionRef = stale.id, uri = "https://old.example/webhooks/shopify")))
     assert(rows[1].stale == null)
   }
 
@@ -101,7 +101,7 @@ class ToShopifyStoreStatusRowsTest {
       ),
     )
     val statuses = report.toShopifyStoreStatusRows().obsoleteWebhooks
-    assert(statuses.first() == ObsoleteShopifyWebhookRow(topic = "ORDERS_UPDATED", id = subscription.id, status = "obsolete"))
+    assert(statuses.first() == ObsoleteShopifyWebhookRow(topic = "ORDERS_UPDATED", shopifyWebhookSubscriptionRef = subscription.id, status = "obsolete"))
     assert(statuses.map { it.status } == listOf("obsolete", "deleted", "delete_failed"))
   }
 
