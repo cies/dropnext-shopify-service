@@ -1,10 +1,11 @@
 <configuration>
   <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
     <encoder>
-      <!-- The monolith prints the same pattern. `%X` prints every MDC entry that is set (key=value pairs,
+      <!-- The monolith prints the same pattern. The date and time are UTC, and the same locally as in AWS, where
+           `dnc logs` adds only the task id. `%X` prints every MDC entry that is set (key=value pairs,
            comma-separated, in no fixed order), so one pattern fits both services' keys and a new key needs no edit
            here. No thread name: under coroutines it is a pool worker's. -->
-      <pattern>%d{HH:mm:ss.SSS} [%-5level] %logger{36} - %msg | %X%n</pattern>
+      <pattern>%d{yyyy-MM-dd'T'HH:mm:ss.SSS'Z',UTC} [%-5level] %logger{36} - %msg | %X%n</pattern>
     </encoder>
   </appender>
 
