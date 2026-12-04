@@ -19,7 +19,8 @@ sealed interface ShopInstallOutcome {
 }
 
 /**
- * The saving decides first, as a gap cannot be fixed before the store is connected.
+ * The saving decides first, as a gap cannot be fixed before the store is connected. A pending installation the
+ * monolith holds counts as saved.
  * The product count and the shop id lookup do not count: the install did not depend on them.
  * Stale and obsolete subscriptions do not either: the registration reports and handles them.
  */

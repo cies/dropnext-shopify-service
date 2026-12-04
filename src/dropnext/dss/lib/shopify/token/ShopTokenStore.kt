@@ -2,6 +2,7 @@ package dropnext.dss.lib.shopify.token
 
 import dropnext.dss.domain.ShopDomain
 import dropnext.dss.domain.ShopifyAdminToken
+import java.time.Instant
 
 
 /**
@@ -11,9 +12,19 @@ import dropnext.dss.domain.ShopifyAdminToken
  * and the Graphql service factory all agree on what "the token for this shop" is.
  */
 interface ShopTokenStore {
+  /**
+   * The shop's token. One with less than [SHOP_TOKEN_REFRESH_MARGIN] left is a miss, asked of the source of truth, which
+   * refreshes it; what that answers is handed out for this call even when it is inside the margin, but never once it has
+   * expired. Shopify would refuse that one as if it were revoked, which costs a webhook its delivery, so it counts as no
+   * answer ([ShopLookup.Unavailable]) and the delivery is retried.
+   */
   suspend fun resolve(shop: ShopDomain): ShopLookup<ShopifyAdminToken>
 
-  fun remember(shop: ShopDomain, token: ShopifyAdminToken)
+  /** [expiresAt] is null for a non-expiring token. */
+  fun remember(shop: ShopDomain, token: ShopifyAdminToken, expiresAt: Instant? = null)
+
+  /** When the token held for [shop] expires: null for a non-expiring token, and for none. Never asks the source of truth. */
+  fun expiresAt(shop: ShopDomain): Instant?
 
   /**
    * Drops the [token] Shopify rejected for [shop], so the next [resolve] asks the source of truth again: the monolith

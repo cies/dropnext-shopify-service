@@ -5,6 +5,9 @@ import dev.forkhandles.result4k.Success
 import dropnext.dss.contract.RegisterShopifyWebhooksRequest
 import dropnext.dss.contract.RegisterShopifyWebhooksResponse
 import dropnext.dss.contract.ShopifyStoreStatusResponse
+import dropnext.dss.contract.ShopifyTokenRefreshRequest
+import dropnext.dss.contract.ShopifyTokenRefreshResponse
+import dropnext.dss.domain.ShopifyRefreshToken
 import dropnext.dss.domain.ShopifyAccessScopeReport
 import dropnext.dss.lib.ktor.DssError
 import dropnext.dss.lib.ktor.respondContract
@@ -12,6 +15,9 @@ import dropnext.dss.lib.ktor.respondError
 import dropnext.dss.lib.monolith.MonolithService
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlServiceFactory
+import dropnext.dss.lib.shopify.oauth.OAuthError
+import dropnext.dss.lib.shopify.oauth.ShopifyOAuthService
+import dropnext.dss.lib.shopify.token.ShopTokenStore
 import dropnext.dss.lib.slf4j.SHOP_MDC_KEY
 import dropnext.dss.lib.slf4j.withMdcEntries
 import dropnext.dss.mapper.UNKNOWN_SHOPIFY_ACCESS_SCOPES
@@ -32,21 +38,26 @@ import java.time.Clock
 private val log = KotlinLogging.logger {}
 
 /**
- * The per-shop Shopify store endpoints the monolith calls, both behind the bearer auth
+ * The per-shop Shopify store endpoints the monolith calls, all behind the bearer auth
  * ([dropnext.dss.routing.shopifyStoreRoutes]): the status reads what Shopify has for a shop, the registration
- * brings the shop to what this version handles. Both answer the same rows.
+ * brings the shop to what this version handles (both answer the same rows), and the token refresh trades the
+ * monolith's refresh token at Shopify.
  */
 class ShopifyStoreHandlers(
   dssBaseUrl: String,
   private val shopifyGraphqlServiceFactory: ShopifyGraphqlServiceFactory,
   private val monolithService: MonolithService,
+  /** The token refresh's way to Shopify: it holds the app's client id and secret, which the monolith does not. */
+  private val shopifyOAuthService: ShopifyOAuthService,
+  /** Where the status reads when the token it resolved expires. */
+  private val shopTokens: ShopTokenStore,
   /** When an access problem was observed, the time the monolith's race rule compares. */
   private val clock: Clock,
 ) {
   private val webhookCallbackUrl = "$dssBaseUrl${Paths.webhooksShopify}"
 
   /**
-   * Readiness for one shop: the token resolves, which of the scopes the install asks for its grant lacks, and, per
+   * Readiness for one shop: the token resolves (and when it expires, never the token itself), which of the scopes the install asks for its grant lacks, and, per
    * handled topic, what Shopify is subscribed to at our callback URL. The scan is read-only, so the question "is this
    * shop still subscribed" (Shopify removes a subscription whose deliveries keep failing) can be asked without a
    * reinstall. Behind the bearer auth: it drives a monolith lookup and two Shopify queries per call.
@@ -91,6 +102,7 @@ class ShopifyStoreHandlers(
           shopifySubdomain = shop.subdomainOnly,
           shopDomain = shop.normalizedShopifyHost,
           hasTokenMappedForShop = true,
+          tokenExpiresAt = shopTokens.expiresAt(shop)?.toString(),
           accessScopes = accessScopes,
           webhooks = rows.webhooks,
           obsoleteWebhooks = rows.obsoleteWebhooks,
@@ -136,6 +148,56 @@ class ShopifyStoreHandlers(
       )
     }
   }
+
+  /**
+   * Trades the refresh token the monolith holds for the shop's next pair, at Shopify's token endpoint, with the app's
+   * credentials. The monolith decides when, holds the store's lock across this call, and stores the answer; this service
+   * keeps nothing: neither token is cached, logged or put in the token store (the monolith answers the new token on the
+   * next lookup). Only Shopify's final refusal of the refresh token is a `401`, with its own code; anything else is a
+   * `502`, which the monolith may retry while the stored token is still valid.
+   */
+  suspend fun handleShopifyTokenRefresh(call: ApplicationCall) {
+    val request = call.receive<ShopifyTokenRefreshRequest>()
+    val shop = call.shopDomainOrRespond(request.shopifySubdomain, "shopify_subdomain") ?: return
+    withMdcEntries(SHOP_MDC_KEY to shop.normalizedShopifyHost) {
+      when (val refreshed = shopifyOAuthService.refreshAccessToken(shop, ShopifyRefreshToken(request.refreshToken))) {
+        is Success -> {
+          val expiry = refreshed.value.expiry
+          log.info {
+            "Shopify token refreshed for the monolith expiresInSeconds=${expiry.expiresInSeconds} " +
+              "refreshTokenExpiresInSeconds=${expiry.refreshTokenExpiresInSeconds}"
+          }
+          call.respondContract(
+            ShopifyTokenRefreshResponse.serializer(),
+            ShopifyTokenRefreshResponse(
+              apiKey = refreshed.value.token.value,
+              expiresIn = expiry.expiresInSeconds,
+              refreshToken = expiry.refreshToken.value,
+              refreshTokenExpiresIn = expiry.refreshTokenExpiresInSeconds,
+            ),
+          )
+        }
+
+        is Failure -> {
+          logRefreshFailure(refreshed.reason)
+          call.respondError(refreshed.reason.toTokenRefreshDssError())
+        }
+      }
+    }
+  }
+}
+
+/**
+ * A refusal of the app's own credentials (or of the request's shape) needs a human on our side, and would otherwise
+ * repeat for every store; the refresh token's final refusal is the merchant's, and the monolith logs it at `error`.
+ */
+private fun logRefreshFailure(reason: OAuthError) = when (reason) {
+  is OAuthError.RefreshRejected -> log.error {
+    "Shopify refused to refresh the token: status=${reason.httpStatus} error=${reason.errorCode} " +
+      "(check SHOPIFY_APP_CLIENT_ID and SHOPIFY_APP_CLIENT_SECRET)"
+  }
+  is OAuthError.RefreshTokenRefused -> log.warn { "Shopify refused the refresh token for good: the store has to be reconnected" }
+  else -> log.warn { "Shopify token refresh failed error=${reason.message}" }
 }
 
 

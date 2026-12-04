@@ -78,6 +78,31 @@ sealed interface ShopifyWebhookTopic {
     override val includeFields = listOf("id", "myshopify_domain")
   }
 
+  /**
+   * Shopify's compliance topics, which every app in the App Store must handle. They are subscribed in the app's
+   * configuration only: the Admin API's `WebhookSubscriptionTopic` has none of them, so they have no [subscriptionTopic]
+   * and the webhook registration neither registers nor deletes them. Each is forwarded to the monolith, which records
+   * it; the shop is the signed body's, never the header's.
+   */
+  sealed interface Compliance : ShopifyWebhookTopic {
+    override val subscriptionTopic: WebhookSubscriptionTopic? get() = null
+  }
+
+  /** A store owner asks for what the app holds of a customer, to hand it over. */
+  data object CustomersDataRequest : Compliance {
+    override val raw = "customers/data_request"
+  }
+
+  /** A customer's data, in the orders the body names, has to go. */
+  data object CustomersRedact : Compliance {
+    override val raw = "customers/redact"
+  }
+
+  /** 48 hours after an uninstall: the shop's data has to go. */
+  data object ShopRedact : Compliance {
+    override val raw = "shop/redact"
+  }
+
   data class Other(override val raw: String) : ShopifyWebhookTopic {
     override val subscriptionTopic: WebhookSubscriptionTopic? = null
   }
@@ -92,6 +117,9 @@ sealed interface ShopifyWebhookTopic {
       AppUninstalled,
     )
 
+    /** The compliance topics, which [known] leaves out as nothing registers them. */
+    val compliance: List<Compliance> = listOf(CustomersDataRequest, CustomersRedact, ShopRedact)
+
     fun parse(header: String?): ShopifyWebhookTopic =
       when (val v = header?.trim().orEmpty()) {
         ProductsCreate.raw -> ProductsCreate
@@ -99,6 +127,9 @@ sealed interface ShopifyWebhookTopic {
         ProductsDelete.raw -> ProductsDelete
         OrdersCreate.raw -> OrdersCreate
         AppUninstalled.raw -> AppUninstalled
+        CustomersDataRequest.raw -> CustomersDataRequest
+        CustomersRedact.raw -> CustomersRedact
+        ShopRedact.raw -> ShopRedact
         else -> Other(v)
       }
   }

@@ -4,6 +4,7 @@ import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.boot.config.Config
 import dropnext.dss.contract.ShopifyAccessProblemKind
+import dropnext.dss.contract.ShopifyPrivacyRequestTopic
 import dropnext.dss.domain.ShopDomain
 import dropnext.dss.domain.ShopifyAdminToken
 import dropnext.dss.domain.ShopifyProductRef
@@ -879,7 +880,7 @@ class ShopifyWebhookHandlersTest {
     withFakeShopifyServer { shopify, rewritingClient ->
       shopify.stubRaw(
         "ShopIdentity",
-        """{"data":{"shop":{"id":"gid://shopify/Shop/548380009","myshopifyDomain":"acme.myshopify.com"}}}""",
+        """{"data":{"shop":{"id":"gid://shopify/Shop/548380009","myshopifyDomain":"acme.myshopify.com","name":"Acme Apparel","shopAddress":{"countryCodeV2":"US"}}}}""",
       )
       val tokens = monolithBackedTokens(monolith)
       val lines = capturingLogs {
@@ -999,6 +1000,140 @@ class ShopifyWebhookHandlersTest {
     }
     assert(monolith.postStoreUninstallCalls.single().shopifyWebhookRef == "-")
     assert(lines.single { "without an X-Shopify-Webhook-Id" in it }.startsWith("ERROR"))
+  }
+
+  // ---------- compliance topics ----------
+
+  private val dataRequestBody = """
+    {"shop_id":548380009,"shop_domain":"acme.myshopify.com","orders_requested":[1001,1002],
+     "customer":{"id":7,"email":"buyer@example.com","phone":"+31600000000"},"data_request":{"id":9001}}
+  """.trimIndent()
+
+  private val customersRedactBody = """
+    {"shop_id":548380009,"shop_domain":"acme.myshopify.com",
+     "customer":{"id":7,"email":"buyer@example.com","phone":"+31600000000"},"orders_to_redact":[1003]}
+  """.trimIndent()
+
+  private val shopRedactBody = """{"shop_id":548380009,"shop_domain":"acme.myshopify.com"}"""
+
+  /**
+   * Each topic reaches the monolith with the signed body's shop and Shopify's ids, and nothing of the customer. None
+   * looks up a token: the factory here could not answer one, which would be a `502`.
+   */
+  @Test
+  fun `each compliance topic is forwarded to the monolith with the body's shop and ids, without a token`() {
+    val monolith = FakeMonolithService()
+    withDssApp(testDependencies(monolith = monolith, tokenSourceUnavailable = true)) { client ->
+      listOf(
+        "customers/data_request" to dataRequestBody,
+        "customers/redact" to customersRedactBody,
+        "shop/redact" to shopRedactBody,
+      ).forEachIndexed { index, (topic, body) ->
+        val r = client.signedWebhook(topic, body, webhookRef = "wh-privacy-$index")
+        assert(r.status == HttpStatusCode.OK) { topic }
+        assert(r.body<WebhookDeliveryResponse>().outcome == "mirrored") { topic }
+      }
+    }
+    val (dataRequest, redact, shopRedact) = monolith.postStorePrivacyRequestCalls
+    assert(dataRequest.topic == ShopifyPrivacyRequestTopic.CUSTOMERS_DATA_REQUEST)
+    assert(dataRequest.shopifyShopDomain == "acme.myshopify.com")
+    assert(dataRequest.shopifyShopRef == 548380009L)
+    assert(dataRequest.shopifyWebhookRef == "wh-privacy-0")
+    assert(dataRequest.shopifyOrderRefs == listOf(1001L, 1002L))
+    assert(dataRequest.shopifyDataRequestRef == 9001L)
+    assert(redact.topic == ShopifyPrivacyRequestTopic.CUSTOMERS_REDACT)
+    assert(redact.shopifyOrderRefs == listOf(1003L))
+    assert(redact.shopifyDataRequestRef == null)
+    assert(shopRedact.topic == ShopifyPrivacyRequestTopic.SHOP_REDACT)
+    assert(shopRedact.shopifyOrderRefs.isEmpty())
+    assert("buyer@example.com" !in monolith.postStorePrivacyRequestCalls.toString())
+    assert(monolith.getStoreCalls.isEmpty())
+  }
+
+  @Test
+  fun `a compliance delivery with a bad HMAC, or none, is a 401 and reaches nothing`() {
+    val monolith = FakeMonolithService()
+    withDssApp(testDependencies(monolith = monolith)) { client ->
+      listOf("customers/data_request", "customers/redact", "shop/redact").forEach { topic ->
+        val forged = client.post(Paths.webhooksShopify) {
+          header("X-Shopify-Topic", topic)
+          header("X-Shopify-Webhook-Id", "wh-forged")
+          header("X-Shopify-Hmac-Sha256", Base64.getEncoder().encodeToString(ByteArray(32)))
+          setBody(shopRedactBody)
+        }
+        val unsigned = client.post(Paths.webhooksShopify) {
+          header("X-Shopify-Topic", topic)
+          header("X-Shopify-Webhook-Id", "wh-unsigned")
+          setBody(shopRedactBody)
+        }
+        assert(forged.status == HttpStatusCode.Unauthorized) { topic }
+        assert(unsigned.status == HttpStatusCode.Unauthorized) { topic }
+      }
+    }
+    assert(monolith.postStorePrivacyRequestCalls.isEmpty())
+  }
+
+  /** The HMAC covers the body alone: a redaction aimed by the header would be irreversible. */
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `a compliance delivery whose header names another shop forwards the body's shop and warns with both`() {
+    val monolith = FakeMonolithService()
+    val lines = capturingLogs {
+      withDssApp(testDependencies(monolith = monolith)) { client ->
+        val r = client.signedWebhook("shop/redact", shopRedactBody, shopDomain = "other.myshopify.com", webhookRef = "wh-1")
+        assert(r.status == HttpStatusCode.OK)
+      }
+    }
+    assert(monolith.postStorePrivacyRequestCalls.single().shopifyShopDomain == "acme.myshopify.com")
+    val warning = lines.single { "another shop than its signed body" in it }
+    assert(warning.startsWith("WARN"))
+    assert("bodyShop=acme.myshopify.com" in warning)
+    assert("headerShop=other.myshopify.com" in warning)
+  }
+
+  /** Acknowledging it would record nothing: Shopify is asked to deliver it again, and the line asks a human to look. */
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `a compliance delivery without a shop domain, or without a webhook id, is a 502 and forwards nothing`() {
+    val monolith = FakeMonolithService()
+    val lines = capturingLogs {
+      withDssApp(testDependencies(monolith = monolith)) { client ->
+        val noShop = client.signedWebhook("shop/redact", """{"shop_id":548380009}""", webhookRef = "wh-1")
+        val noWebhookRef = client.signedWebhook("customers/redact", customersRedactBody, webhookRef = null)
+        assert(noShop.status == HttpStatusCode.BadGateway)
+        assert(noWebhookRef.status == HttpStatusCode.BadGateway)
+      }
+    }
+    assert(monolith.postStorePrivacyRequestCalls.isEmpty())
+    val noShopLine = lines.single { "Webhook done topic=shop/redact" in it }
+    assert(noShopLine.startsWith("ERROR"))
+    assert("error=no_shop_domain" in noShopLine)
+    val noRefLine = lines.single { "Webhook done topic=customers/redact" in it }
+    assert(noRefLine.startsWith("ERROR"))
+    assert("error=no_webhook_ref" in noRefLine)
+  }
+
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `a compliance delivery the monolith does not record is a 502, a 400 included, which is logged at error`() {
+    val outage = FakeMonolithService().apply { postStorePrivacyRequestTransportFailure = true }
+    val refusal = FakeMonolithService().apply { postStorePrivacyRequestStatus = 400 }
+    val lines = capturingLogs {
+      withDssApp(testDependencies(monolith = outage)) { client ->
+        assert(client.signedWebhook("shop/redact", shopRedactBody, webhookRef = "wh-outage").status == HttpStatusCode.BadGateway)
+      }
+      withDssApp(testDependencies(monolith = refusal)) { client ->
+        assert(client.signedWebhook("customers/redact", customersRedactBody, webhookRef = "wh-400").status == HttpStatusCode.BadGateway)
+      }
+    }
+    assert(outage.postStorePrivacyRequestCalls.size == 1)
+    assert(refusal.postStorePrivacyRequestCalls.size == 1)
+    val outageLine = lines.single { "Webhook done topic=shop/redact" in it }
+    assert(outageLine.startsWith("WARN"))
+    assert("transient=true error=monolith_transport" in outageLine)
+    val refusalLine = lines.single { "Webhook done topic=customers/redact" in it }
+    assert(refusalLine.startsWith("ERROR"))
+    assert("transient=true error=monolith_400" in refusalLine)
   }
 
   /** A webhook signed the way Shopify signs one: base64 HMAC-SHA256 over the exact body bytes. */

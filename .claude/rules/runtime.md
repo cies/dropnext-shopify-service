@@ -27,7 +27,10 @@ There is no request context and no service locator; everything reaches a handler
   `InMemoryShopTokenStore` with a known token) and then exercise `deps.shopifyWebhookHandlers` and friends, or the
   whole module, so the routing wired in production runs unchanged.
 - The shop token has one owner, the `ShopTokenStore`: handlers ask the factory for a service and call `remember` on
-  the store; nothing else reads or writes tokens.
+  the store; nothing else reads or writes tokens. An expiring token is remembered with its expiry, and one with less
+  than `SHOP_TOKEN_REFRESH_MARGIN` left is a miss: the monolith's `GET /stores` answers a refreshed one. The DSS never
+  refreshes a token on its own, and never keeps a refresh token: it trades one at Shopify only when the monolith asks
+  (`POST /stores/shopify-token/refresh`), and puts the answer in no cache.
 - Every collaborator that talks to the outside world is an interface with one real and one fake implementation:
   `MonolithService` / `HttpMonolithService` / `FakeMonolithService`, `ShopifyGraphqlService` /
   `HttpShopifyGraphqlService` / `FakeShopifyGraphqlService`, `ShopifyGraphqlServiceFactory` /

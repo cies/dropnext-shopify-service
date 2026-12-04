@@ -7,6 +7,10 @@ import dropnext.dss.contract.ProductVariantItem
 import dropnext.dss.contract.ShopifyAccessProblemKind
 import dropnext.dss.contract.ShopifyAccessProblemRequest
 import dropnext.dss.contract.ShopifyAccessProblemResponse
+import dropnext.dss.contract.ShopifyPrivacyRequestTopic
+import dropnext.dss.contract.PendingInstallationRequest
+import dropnext.dss.contract.StorePrivacyRequestRequest
+import dropnext.dss.contract.StorePrivacyRequestResponse
 import dropnext.dss.contract.StoreUninstallRequest
 import dropnext.dss.contract.StoreUninstallResponse
 import dropnext.dss.contract.UpdateStoreApiKeyRequest
@@ -30,6 +34,7 @@ import dropnext.dss.testutil.helper.withFakeMonolithServer
 import io.ktor.callid.withCallId
 import io.ktor.client.HttpClient
 import io.ktor.http.HttpStatusCode
+import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
@@ -172,6 +177,122 @@ class HttpMonolithServiceTest {
     assert(rejected?.body?.monolithTraceId == "t-409")
   }
 
+  // ---------- postStorePrivacyRequest ----------
+
+  private val privacyRequest = StorePrivacyRequestRequest(
+    topic = ShopifyPrivacyRequestTopic.CUSTOMERS_DATA_REQUEST,
+    shopifyShopDomain = "acme.myshopify.com",
+    shopifyShopRef = 548380009L,
+    shopifyWebhookRef = "wh-privacy",
+    shopifyOrderRefs = listOf(1001L, 1002L),
+    shopifyDataRequestRef = 9001L,
+  )
+
+  @Test
+  fun `postStorePrivacyRequest sends every field as the contract's JSON and decodes the answer`() = withMonolith { server, httpClient, baseUrl ->
+    server.enqueue(HttpStatusCode.OK, """{"shopify_privacy_request_id":7,"store_id":42}""")
+    val result = service(httpClient, baseUrl).postStorePrivacyRequest(privacyRequest)
+    assert(result == Success(StorePrivacyRequestResponse(shopifyPrivacyRequestId = 7L, storeId = 42L)))
+    val recorded = server.requests.single()
+    assert(recorded.method == "POST")
+    assert(recorded.path == "/stores/privacy-requests")
+    assert(recorded.contentType()?.startsWith("application/json") == true)
+    val body = MonolithJson.parseToJsonElement(recorded.body).jsonObject
+    assert(body["topic"]!!.jsonPrimitive.content == "customers_data_request")
+    assert(body["shopify_shop_domain"]!!.jsonPrimitive.content == "acme.myshopify.com")
+    assert(body["shopify_shop_ref"]!!.jsonPrimitive.content == "548380009")
+    assert(body["shopify_webhook_ref"]!!.jsonPrimitive.content == "wh-privacy")
+    assert(body["shopify_order_refs"]!!.jsonArray.map { it.jsonPrimitive.content } == listOf("1001", "1002"))
+    assert(body["shopify_data_request_ref"]!!.jsonPrimitive.content == "9001")
+  }
+
+  /** A shop the monolith does not know is recorded all the same, without a store. */
+  @Test
+  fun `postStorePrivacyRequest decodes the answer for a shop the monolith does not know`() = withMonolith { server, httpClient, baseUrl ->
+    server.enqueue(HttpStatusCode.OK, """{"shopify_privacy_request_id":8,"store_id":null}""")
+    val request = privacyRequest.copy(
+      topic = ShopifyPrivacyRequestTopic.SHOP_REDACT, shopifyOrderRefs = emptyList(), shopifyDataRequestRef = null,
+    )
+    val result = service(httpClient, baseUrl).postStorePrivacyRequest(request)
+    assert(result == Success(StorePrivacyRequestResponse(shopifyPrivacyRequestId = 8L, storeId = null)))
+    val body = MonolithJson.parseToJsonElement(server.requests.single().body).jsonObject
+    assert(body["topic"]!!.jsonPrimitive.content == "shop_redact")
+    assert(body["shopify_order_refs"]!!.jsonArray.isEmpty())
+  }
+
+  @Test
+  fun `postStorePrivacyRequest on 400 is Rejected with the monolith's message`() = withMonolith { server, httpClient, baseUrl ->
+    server.enqueue(HttpStatusCode.BadRequest, """{"error":"A shop_redact names no orders.","trace_id":"t-400"}""")
+    val rejected = rejectedOrNull(service(httpClient, baseUrl).postStorePrivacyRequest(privacyRequest))
+    assert(rejected?.status == 400)
+    assert(rejected?.body?.monolithTraceId == "t-400")
+  }
+
+  // ---------- putPendingInstallation and getPendingInstallation ----------
+
+  private val pendingInstallationRequest = PendingInstallationRequest(
+    shopifyShopDomain = "acme.myshopify.com",
+    shopifyShopRef = 548380009L,
+    shopName = "Acme Apparel",
+    shopCountryCode = "US",
+    apiKey = "shpat_pending",
+    refreshToken = "shprt_pending",
+    expiresIn = 3600L,
+    refreshTokenExpiresIn = 7776000L,
+    grantedAccessScopes = listOf("read_orders"),
+    missingAccessScopes = listOf("read_products"),
+  )
+
+  @Test
+  fun `putPendingInstallation sends every field as the contract's JSON and decodes the answer`() = withMonolith { server, httpClient, baseUrl ->
+    server.enqueue(HttpStatusCode.OK, """{"shopify_shop_domain":"acme.myshopify.com","claimed":true}""")
+    val result = service(httpClient, baseUrl).putPendingInstallation(pendingInstallationRequest)
+    assert(result == Success(PendingInstallation(claimed = true)))
+    val recorded = server.requests.single()
+    assert(recorded.method == "PUT")
+    assert(recorded.path == "/pending-installations")
+    val body = MonolithJson.parseToJsonElement(recorded.body).jsonObject
+    assert(body["shopify_shop_domain"]!!.jsonPrimitive.content == "acme.myshopify.com")
+    assert(body["shopify_shop_ref"]!!.jsonPrimitive.content == "548380009")
+    assert(body["shop_name"]!!.jsonPrimitive.content == "Acme Apparel")
+    assert(body["shop_country_code"]!!.jsonPrimitive.content == "US")
+    assert(body["api_key"]!!.jsonPrimitive.content == "shpat_pending")
+    assert(body["refresh_token"]!!.jsonPrimitive.content == "shprt_pending")
+    assert(body["expires_in"]!!.jsonPrimitive.content == "3600")
+    assert(body["refresh_token_expires_in"]!!.jsonPrimitive.content == "7776000")
+    assert(body["granted_access_scopes"]!!.jsonArray.map { it.jsonPrimitive.content } == listOf("read_orders"))
+    assert(body["missing_access_scopes"]!!.jsonArray.map { it.jsonPrimitive.content } == listOf("read_products"))
+  }
+
+  @Test
+  fun `putPendingInstallation on 400 is Rejected with the monolith's message`() = withMonolith { server, httpClient, baseUrl ->
+    server.enqueue(HttpStatusCode.BadRequest, """{"error":"shopify_shop_domain is not a myshopify.com domain.","trace_id":"t-p"}""")
+    val rejected = rejectedOrNull(service(httpClient, baseUrl).putPendingInstallation(pendingInstallationRequest))
+    assert(rejected?.status == 400)
+    assert(rejected?.body?.monolithTraceId == "t-p")
+  }
+
+  @Test
+  fun `getPendingInstallation asks by subdomain and decodes the answer`() = withMonolith { server, httpClient, baseUrl ->
+    server.enqueue(HttpStatusCode.OK, """{"shopify_shop_domain":"acme.myshopify.com","claimed":false}""")
+    val result = service(httpClient, baseUrl).getPendingInstallation("acme")
+    assert(result == Success(PendingInstallation(claimed = false)))
+    val recorded = server.requests.single()
+    assert(recorded.method == "GET")
+    assert(recorded.path == "/pending-installations")
+    assert(recorded.query["shopify_subdomain"] == listOf("acme"))
+  }
+
+  @Test
+  fun `getPendingInstallation answers none for the monolith's 404, and no answer for a router's`() = withMonolith { server, httpClient, baseUrl ->
+    server.enqueue(HttpStatusCode.NotFound, """{"error":"No install of the shop is pending.","trace_id":"t-404"}""")
+    server.enqueue(HttpStatusCode.NotFound, "<html>Not Found</html>")
+    val none = service(httpClient, baseUrl).getPendingInstallation("acme")
+    val routers = service(httpClient, baseUrl).getPendingInstallation("acme")
+    assert(none == Success(null))
+    assert(rejectedOrNull(routers)?.status == 404)
+  }
+
   // ---------- postShopifyAccessProblem ----------
 
   private val accessProblem = ShopifyAccessProblemRequest(
@@ -269,6 +390,24 @@ class HttpMonolithServiceTest {
 
   /** A proxy's maintenance page or a drifted contract is an expected failure, not a bug to answer a 500 for. */
   @Test
+  fun `putStoreApiKey sends an expiring token's refresh token and lifetimes`() = withMonolith { server, httpClient, baseUrl ->
+    server.enqueue(HttpStatusCode.OK, """{"store_id":42}""")
+    val request = UpdateStoreApiKeyRequest(
+      shopifySubdomain = "acme",
+      shopifyShopRef = 99L,
+      apiKey = "shpat_x",
+      refreshToken = "shprt_x",
+      expiresIn = 3600L,
+      refreshTokenExpiresIn = 7776000L,
+    )
+    service(httpClient, baseUrl).putStoreApiKey(request)
+    val sent = MonolithJson.parseToJsonElement(server.requests.single().body).jsonObject
+    assert(sent["refresh_token"]?.jsonPrimitive?.content == "shprt_x")
+    assert(sent["expires_in"]?.jsonPrimitive?.content == "3600")
+    assert(sent["refresh_token_expires_in"]?.jsonPrimitive?.content == "7776000")
+  }
+
+  @Test
   fun `putStoreApiKey on a 200 with an unreadable body is Undecodable, not an exception`() = withMonolith { server, httpClient, baseUrl ->
     server.enqueue(HttpStatusCode.OK, "<html>maintenance</html>")
     val result = service(httpClient, baseUrl).putStoreApiKey(UpdateStoreApiKeyRequest("acme", 99L, "shpat_x"))
@@ -311,9 +450,9 @@ class HttpMonolithServiceTest {
 
   @Test
   fun `getStore on 200 deserializes the StoreResponse`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_ref":99,"api_key":"shpat_x"}""")
+    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_ref":99,"api_key":"shpat_x","api_key_expires_at":null}""")
     val result = service(httpClient, baseUrl).getStore("acme")
-    assert(result == Success(MonolithStore(StoreId(1L), ShopifyShopRef(99L), ShopifyAdminToken("shpat_x"))))
+    assert(result == Success(MonolithStore(StoreId(1L), ShopifyShopRef(99L), ShopifyAdminToken("shpat_x"), apiKeyExpiresAt = null)))
     val recorded = server.requests.single()
     assert(recorded.method == "GET")
     assert(recorded.path == "/stores")
@@ -322,8 +461,26 @@ class HttpMonolithServiceTest {
 
   @Test
   fun `getStore on 200 without a token answers a store without one`() = withMonolith { server, httpClient, baseUrl ->
-    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_ref":99,"api_key":null}""")
-    assert(service(httpClient, baseUrl).getStore("acme") == Success(MonolithStore(StoreId(1L), ShopifyShopRef(99L), null)))
+    server.enqueue(HttpStatusCode.OK, """{"store_id":1,"shopify_shop_ref":99,"api_key":null,"api_key_expires_at":null}""")
+    assert(service(httpClient, baseUrl).getStore("acme") == Success(MonolithStore(StoreId(1L), ShopifyShopRef(99L), null, null)))
+  }
+
+  @Test
+  fun `getStore on 200 answers when an expiring token expires`() = withMonolith { server, httpClient, baseUrl ->
+    val body = """{"store_id":1,"shopify_shop_ref":99,"api_key":"shpat_x","api_key_expires_at":"2026-12-03T13:00:00Z"}"""
+    server.enqueue(HttpStatusCode.OK, body)
+    val store = service(httpClient, baseUrl).getStore("acme").successValue()
+    assert(store?.apiKeyExpiresAt == Instant.parse("2026-12-03T13:00:00Z"))
+  }
+
+  /** Cached as a token that never expires, it would be handed out past its hour. */
+  @Test
+  fun `getStore on 200 with an expiry that is no point in time is Undecodable`() = withMonolith { server, httpClient, baseUrl ->
+    val body = """{"store_id":1,"shopify_shop_ref":99,"api_key":"shpat_x","api_key_expires_at":"in an hour"}"""
+    server.enqueue(HttpStatusCode.OK, body)
+    val failure = service(httpClient, baseUrl).getStore("acme").failureReason()
+    assert(failure is MonolithError.Undecodable)
+    assert("shpat_x" !in failure.message)
   }
 
   @Test

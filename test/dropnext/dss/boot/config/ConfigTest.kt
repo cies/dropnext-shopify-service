@@ -15,6 +15,8 @@ private fun requiredEnv(): Map<String, String> = mapOf(
   "MONOLITH_BASE_URL" to "https://monolith.example.org",
   "MONOLITH_TO_DSS_API_KEY" to "x".repeat(32),
   "DSS_TO_MONOLITH_API_KEY" to "dss-to-monolith-secret",
+  // Required by the public app, which an unset SHOPIFY_APP_CUSTOM means.
+  "SHOPIFY_SHOP_LINK_KEY" to "k".repeat(32),
 )
 
 class ConfigTest {
@@ -113,6 +115,32 @@ class ConfigTest {
   fun `quoted values are unwrapped`() {
     val config = Config.from(requiredEnv() + ("SHOPIFY_APP_CLIENT_ID" to "\"quoted-id\""))
     assert(config.appClientId == "quoted-id")
+  }
+
+  @Test
+  fun `the public app is the default, and it signs shop links with its key`() {
+    val config = Config.from(requiredEnv())
+
+    assert(!config.appCustom)
+    assert(config.shopLinkKey?.value == "k".repeat(32))
+  }
+
+  @Test
+  fun `the custom app needs no shop link key, and keeps none it is given`() {
+    val withoutKey = Config.from(requiredEnv() - "SHOPIFY_SHOP_LINK_KEY" + ("SHOPIFY_APP_CUSTOM" to "true"))
+    val withKey = Config.from(requiredEnv() + ("SHOPIFY_APP_CUSTOM" to "true"))
+
+    assert(withoutKey.appCustom)
+    assert(withoutKey.shopLinkKey == null)
+    assert(withKey.shopLinkKey == null)
+  }
+
+  @Test
+  fun `a shop link key shorter than 32 characters is refused`() {
+    val failure = runCatching { Config.from(requiredEnv() + ("SHOPIFY_SHOP_LINK_KEY" to "k".repeat(31))) }.exceptionOrNull()
+
+    assert(failure is IllegalStateException)
+    assert(failure!!.message == "SHOPIFY_SHOP_LINK_KEY must be at least 32 characters.")
   }
 
   // ---------- validation ----------

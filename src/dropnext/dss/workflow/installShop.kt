@@ -2,6 +2,7 @@ package dropnext.dss.workflow
 
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
+import dropnext.dss.contract.PendingInstallationRequest
 import dropnext.dss.contract.UpdateStoreApiKeyRequest
 import dropnext.dss.domain.MonolithPersistOutcome
 import dropnext.dss.domain.ShopDomain
@@ -12,7 +13,9 @@ import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.lib.monolith.MonolithError
 import dropnext.dss.lib.monolith.MonolithService
 import dropnext.dss.lib.monolith.logMonolithFailure
+import dropnext.dss.lib.shopify.graphql.ShopIdentityInfo
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlService
+import dropnext.dss.lib.shopify.oauth.ShopifyTokenExpiry
 import dropnext.dss.lib.shopify.token.ShopTokenStore
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlin.time.Duration
@@ -31,8 +34,8 @@ val INSTALL_BUDGET: Duration = 30.seconds
 
 /**
  * Everything that happens after the OAuth code exchange handed us a shop's Admin token and its scopes: hold the
- * scopes against what the service needs, learn the shop's canonical domain and id, remember the token under that
- * domain, persist it to the monolith, register the webhook subscriptions, and count the catalog as a smoke test.
+ * scopes against what the service needs, learn the shop's canonical domain and id, remember the token (and when it
+ * expires) under that domain (unless the install is held for a retailer), persist it with its refresh token to the monolith, register the webhook subscriptions, and count the catalog as a smoke test.
  *
  * Nothing here fails the installation: each step that cannot be completed is reported on the
  * confirmation page instead, because the token is already ours and a merchant who sees an error
@@ -47,6 +50,14 @@ suspend fun installShop(
   token: ShopifyAdminToken,
   grantedScopeHandles: List<String>,
   webhookCallbackUrl: String,
+  /** What makes [token] an expiring one; null for a non-expiring token. Handed to the monolith, never cached. */
+  tokenExpiry: ShopifyTokenExpiry? = null,
+  /**
+   * The public app's install: the monolith holds it as a pending installation (`PUT /pending-installations`) until a
+   * signed-in retailer user makes it a store, and nothing is counted, as no store reads the count. The token leaves the
+   * cache once the steps are done: it is no store's yet, and a retailer may discard it instead.
+   */
+  holdAsPendingInstallation: Boolean = false,
   budget: Duration = INSTALL_BUDGET,
 ): ShopInstallReport {
   val deadline = TimeSource.Monotonic.markNow() + budget
@@ -69,36 +80,53 @@ suspend fun installShop(
     null -> null
   }
   val domain = identity?.domain ?: shopify.shop
-  tokens.remember(domain, token)
-  // The MDC names the shop Shopify redirected for; the canonical domain is worth naming only where it differs.
-  val canonical = domain.normalizedShopifyHost.takeIf { it != shopify.shop.normalizedShopifyHost }
-  log.info { "OAuth token cached in memory" + canonical?.let { " canonicalShop=$it" }.orEmpty() }
+  if (!holdAsPendingInstallation) {
+    tokens.remember(domain, token, tokenExpiry?.expiresAt)
+    // The MDC names the shop Shopify redirected for; the canonical domain is worth naming only where it differs.
+    val canonical = domain.normalizedShopifyHost.takeIf { it != shopify.shop.normalizedShopifyHost }
+    log.info { "OAuth token cached in memory" + canonical?.let { " canonicalShop=$it" }.orEmpty() }
+  }
 
   val monolithPersist = withinBudget("persist_token") {
-    persistTokenToMonolith(
-      monolith,
-      domain,
-      identity?.shopRef,
-      token,
-      grantedAccessScopes = accessScopes.grantedHandles,
-      missingAccessScopes = accessScopes.missing.map { it.handle },
-    )
+    if (holdAsPendingInstallation) {
+      holdPendingInstallation(monolith, identity, token, accessScopes, tokenExpiry)
+    } else {
+      persistTokenToMonolith(
+        monolith,
+        domain,
+        identity?.shopRef,
+        token,
+        grantedAccessScopes = accessScopes.grantedHandles,
+        missingAccessScopes = accessScopes.missing.map { it.handle },
+        tokenExpiry = tokenExpiry,
+      )
+    }
   } ?: MonolithPersistOutcome.Failed(httpStatus = null, detail = null, storeNotFound = false)
 
   val webhooks = withinBudget("register_webhooks") { registerShopifyWebhooks(shopify, webhookCallbackUrl) }
     ?: unfinishedWebhookRegistrationReport()
 
-  val productCount = when (val counted = withinBudget("product_count") { shopify.productCount() }) {
-    is Success -> counted.value.also {
-      log.info { "Product count after OAuth: products=${it.count} exact=${it.isExact}" }
-    }
+  // A pending installation is no store yet, so nothing reads the count.
+  val productCount = if (holdAsPendingInstallation) null else {
+    when (val counted = withinBudget("product_count") { shopify.productCount() }) {
+      is Success -> counted.value.also {
+        log.info { "Product count after OAuth: products=${it.count} exact=${it.isExact}" }
+      }
 
-    is Failure -> {
-      log.warn { "Product count after OAuth failed: ${counted.reason.message}" }
-      null
-    }
+      is Failure -> {
+        log.warn { "Product count after OAuth failed: ${counted.reason.message}" }
+        null
+      }
 
-    null -> null
+      null -> null
+    }
+  }
+
+  if (holdAsPendingInstallation) {
+    // The cache holds only a token a store holds. This one becomes a store's when a retailer claims it, and the
+    // monolith's lookup answers it from then on; a discard, which no one tells this service of, leaves nothing behind.
+    // The callback remembered it to build the Shopify service, which keeps its own copy until the steps are done.
+    tokens.forget(shopify.shop, token)
   }
 
   return ShopInstallReport(
@@ -113,9 +141,59 @@ suspend fun installShop(
 }
 
 /**
+ * Hands the public app's install to the monolith, which holds it until a retailer user claims it: the shop's identity,
+ * name and country (which prefill the store form), the token with what makes it expire, and the grant. Without the
+ * identity there is nothing to hold it under, so the install is not saved.
+ */
+suspend fun holdPendingInstallation(
+  monolith: MonolithService,
+  identity: ShopIdentityInfo?,
+  token: ShopifyAdminToken,
+  accessScopes: ShopifyAccessScopeReport,
+  tokenExpiry: ShopifyTokenExpiry?,
+): MonolithPersistOutcome {
+  val shopRef = identity?.shopRef
+  if (shopRef == null) {
+    log.warn { "Pending installation not held: the shop's identity is unknown" }
+    return MonolithPersistOutcome.Failed(httpStatus = null, detail = null, storeNotFound = false)
+  }
+  val request = PendingInstallationRequest(
+    shopifyShopDomain = identity.domain.normalizedShopifyHost,
+    shopifyShopRef = shopRef.value,
+    shopName = identity.name,
+    shopCountryCode = identity.countryCode,
+    apiKey = token.value,
+    refreshToken = tokenExpiry?.refreshToken?.value,
+    expiresIn = tokenExpiry?.expiresInSeconds,
+    refreshTokenExpiresIn = tokenExpiry?.refreshTokenExpiresInSeconds,
+    grantedAccessScopes = accessScopes.grantedHandles,
+    missingAccessScopes = accessScopes.missing.map { it.handle },
+  )
+  return when (val result = monolith.putPendingInstallation(request)) {
+    is Success -> {
+      log.info { "Monolith holds the pending installation claimed=${result.value.claimed}" }
+      MonolithPersistOutcome.HeldForClaim
+    }
+
+    is Failure -> {
+      logMonolithFailure("putPendingInstallation", result.reason)
+      val error = result.reason
+      val envelope = (error as? MonolithError.Rejected)?.body?.takeIf { it.isContractEnvelope }
+      val status = when (error) {
+        is MonolithError.Rejected -> error.status
+        is MonolithError.Undecodable -> error.status
+        is MonolithError.Transport -> null
+      }
+      MonolithPersistOutcome.Failed(httpStatus = status, detail = envelope?.message, storeNotFound = false)
+    }
+  }
+}
+
+/**
  * Persists a Shopify Admin token to the monolith; answers what the page renders. The two scope lists are the grant the
  * token came with, which only an install knows: from them the monolith clears or sets a store's need for
  * re-authorization. A token re-sent without them (`null`) leaves what the monolith knows of the grant as it is.
+ * An expiring token goes with its [tokenExpiry]: the monolith keeps the refresh token and refreshes the token from then on.
  */
 suspend fun persistTokenToMonolith(
   monolith: MonolithService,
@@ -124,6 +202,7 @@ suspend fun persistTokenToMonolith(
   token: ShopifyAdminToken,
   grantedAccessScopes: List<String>?,
   missingAccessScopes: List<String>?,
+  tokenExpiry: ShopifyTokenExpiry?,
 ): MonolithPersistOutcome {
   val request = UpdateStoreApiKeyRequest(
     shopifySubdomain = shop.subdomainOnly,
@@ -133,6 +212,9 @@ suspend fun persistTokenToMonolith(
     apiKey = token.value,
     grantedAccessScopes = grantedAccessScopes,
     missingAccessScopes = missingAccessScopes,
+    refreshToken = tokenExpiry?.refreshToken?.value,
+    expiresIn = tokenExpiry?.expiresInSeconds,
+    refreshTokenExpiresIn = tokenExpiry?.refreshTokenExpiresInSeconds,
   )
   return when (val result = monolith.putStoreApiKey(request)) {
     is Success -> {

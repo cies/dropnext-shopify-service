@@ -58,12 +58,28 @@ sealed interface DssError {
   }
 
   /**
+   * 401 — Shopify refused the refresh token the monolith asked this service to trade, for good: the store has to be
+   * reconnected. The one final answer of the token refresh, so it carries a code of its own, which the monolith reads;
+   * the bearer check's `401` has none.
+   */
+  data object ShopifyRefreshTokenRefused : DssError {
+    override val message: String =
+      "Shopify refused the refresh token for good (expired, used or revoked): the app has to be installed again"
+  }
+
+  /**
    * 502 — the shop's token is not in memory and the monolith, which holds every token, could not be asked. Kept apart
    * from [MissingShopifyAdminToken] because it asks for the opposite: that one no retry can fix, this one a retry may.
    */
   data object ShopifyAdminTokenUnavailable : DssError {
     override val message: String = "could not look up the shop's Shopify Admin token at the monolith"
   }
+
+  /**
+   * 401 — the embedded page's query, which Shopify signs, failed its HMAC or is too old. Not [InvalidSignature]: what
+   * is missing here is proof of who opened the page, which a fresh load from the Shopify admin gives.
+   */
+  data class UnverifiedEmbeddedRequest(override val message: String) : DssError
 
   /** 403 — HMAC or signed-state verification failed. Never answered on a monolith-facing route, where no signature is checked. */
   data class InvalidSignature(override val message: String) : DssError
@@ -135,6 +151,8 @@ fun DssError.toHttpStatus(): HttpStatusCode = when (this) {
 
   is DssError.MissingShopifyAdminToken,
   is DssError.ShopifyAdminTokenRejected,
+  is DssError.ShopifyRefreshTokenRefused,
+  is DssError.UnverifiedEmbeddedRequest,
     -> HttpStatusCode.Unauthorized
 
 
@@ -160,21 +178,23 @@ fun DssError.toHttpStatus(): HttpStatusCode = when (this) {
 }
 
 /**
- * The `code` of a refusal that needs the merchant, as the contract's [ShopifyConnectionError] names it: which of the two
+ * The `code` of a refusal that needs the merchant, as the contract's [ShopifyConnectionError] names it: which of the
  * `401`s it is, and the `403`. Null for every other error, which has no code vocabulary on this side yet.
  */
 fun DssError.shopifyConnectionCode(): String? = when (this) {
   is DssError.MissingShopifyAdminToken -> SHOPIFY_TOKEN_MISSING_CODE
   is DssError.ShopifyAdminTokenRejected -> SHOPIFY_TOKEN_REJECTED_CODE
   is DssError.ShopifyAccessScopeMissing -> SHOPIFY_ACCESS_SCOPE_MISSING_CODE
+  is DssError.ShopifyRefreshTokenRefused -> SHOPIFY_REFRESH_TOKEN_REFUSED_CODE
   is DssError.ShipmentSyncStopped -> cause.shopifyConnectionCode()
   else -> null
 }
 
-// The monolith reads these values; its `ShopifyConnectionError` declares the same three.
+// The monolith reads these values; its `ShopifyConnectionError` declares the same four.
 const val SHOPIFY_TOKEN_MISSING_CODE = "shopify_token_missing"
 const val SHOPIFY_TOKEN_REJECTED_CODE = "shopify_token_rejected"
 const val SHOPIFY_ACCESS_SCOPE_MISSING_CODE = "shopify_access_scope_missing"
+const val SHOPIFY_REFRESH_TOKEN_REFUSED_CODE = "shopify_refresh_token_refused"
 
 /**
  * JSON-error responder for the OpenAPI DSS contract: the monolith's [ApiError] shape, so a client
@@ -213,6 +233,7 @@ suspend fun ApplicationCall.respondError(e: DssError) {
     is DssError.MissingShopifyAdminToken,
     is DssError.ShopifyAdminTokenRejected,
     is DssError.ShopifyAccessScopeMissing,
+    is DssError.ShopifyRefreshTokenRefused,
       -> respondContract(
       ShopifyConnectionError.serializer(),
       ShopifyConnectionError(

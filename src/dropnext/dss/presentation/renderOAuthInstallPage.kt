@@ -21,14 +21,14 @@ import java.util.Locale
 
 private const val SUPPORT_ADDRESS = "support@dropnext.com"
 private const val LOGO_RESOURCE = "dropnext-logo.svg"
-private const val INTER_STYLESHEET = "https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap"
+internal const val INTER_STYLESHEET = "https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap"
 
 /**
  * The monolith's e-mail frame and palette (`EmailStyle`), with the portal's status colors and font.
  * Written raw, as a style element does not decode the entities the builder escapes text into.
  * A fixed string, never a value: the one thing this view writes unescaped.
  */
-private val STYLE_SHEET = """
+internal val STYLE_SHEET = """
   html, body { background-color: #f4f4f5; }
   body {
     margin: 0; padding: 32px 16px; color: #1a1a1a;
@@ -76,7 +76,7 @@ private val STYLE_SHEET = """
  * Embedded rather than linked, as the DSS serves no static files.
  * A missing resource is a build mistake, so it fails loud.
  */
-private val logoDataUri: String by lazy {
+internal val logoDataUri: String by lazy {
   val bytes = ClassLoader.getSystemResourceAsStream(LOGO_RESOURCE)?.use { it.readBytes() }
     ?: error("$LOGO_RESOURCE is missing from the classpath.")
   "data:image/svg+xml;base64," + Base64.getEncoder().encodeToString(bytes)
@@ -87,9 +87,21 @@ private val logoDataUri: String by lazy {
  * Then the report for support, collapsed unless something needs looking into.
  * [traceId] names the log lines a support request is about.
  */
-fun renderOAuthInstallPage(report: ShopInstallReport, portalUrl: String, traceId: String?): String {
+fun renderOAuthInstallPage(
+  report: ShopInstallReport,
+  portalUrl: String,
+  traceId: String?,
+  /**
+   * The public app's install, which the monolith holds until a retailer adds the store: the page is only shown when
+   * that failed, and it says the store could not be added rather than that a connection could not be saved.
+   */
+  appStoreInstall: Boolean = false,
+): String {
   val outcome = report.outcome()
-  val heading = headingOf(outcome, report.shop.normalizedShopifyHost)
+  val shopHost = report.shop.normalizedShopifyHost
+  val heading =
+    if (appStoreInstall && outcome == ShopInstallOutcome.NotSaved) "DropNext could not add $shopHost"
+    else headingOf(outcome, shopHost)
   return StringBuilder("<!DOCTYPE html>\n").appendHTML().html {
     lang = "en"
     head {
@@ -107,7 +119,8 @@ fun renderOAuthInstallPage(report: ShopInstallReport, portalUrl: String, traceId
       div("card") {
         img(alt = "DropNext", src = logoDataUri, classes = "logo")
         h1 { +heading }
-        renderMerchantPart(outcome, report)
+        if (appStoreInstall && outcome == ShopInstallOutcome.NotSaved) renderAppStoreNotSaved()
+        else renderMerchantPart(outcome, report)
         p("actions") { a(href = portalUrl, classes = "button") { +"Continue to DropNext" } }
         details {
           if (outcome != ShopInstallOutcome.Connected) open = true
@@ -129,6 +142,18 @@ fun renderOAuthInstallPage(report: ShopInstallReport, portalUrl: String, traceId
       }
     }
   }.toString()
+}
+
+private fun FlowContent.renderAppStoreNotSaved() {
+  div("notice notice-bad") {
+    p { +"Shopify approved the app, but DropNext could not add the store." }
+    p { +"Please open the DropNext app in your Shopify admin again in a few minutes." }
+    p {
+      +"If that does not help, contact DropNext support at "
+      supportLink()
+      +", and mention the reference below."
+    }
+  }
 }
 
 private fun headingOf(outcome: ShopInstallOutcome, shopHost: String): String =
@@ -207,7 +232,7 @@ private fun describeFoundProducts(productCount: ProductCount): String {
   return "We found $atLeast$count $products in your shop."
 }
 
-private fun FlowContent.supportLink() {
+internal fun FlowContent.supportLink() {
   a(href = "mailto:$SUPPORT_ADDRESS") { +SUPPORT_ADDRESS }
 }
 
@@ -236,7 +261,7 @@ private fun describeProductCount(productCount: ProductCount): String =
   if (productCount.isExact) "${productCount.count}" else "at least ${productCount.count}"
 
 /** A missing scope fails only the operations that need it, so an incomplete grant lists every scope with what it is for. */
-private fun FlowContent.renderAccessScopes(report: ShopifyAccessScopeReport) {
+internal fun FlowContent.renderAccessScopes(report: ShopifyAccessScopeReport) {
   if (report.isComplete) {
     p {
       classes = setOf("status-ok")
@@ -288,6 +313,12 @@ private fun FlowContent.renderMonolithPersistBlock(outcome: MonolithPersistOutco
       +" (store_id=${outcome.storeId}) and cached in memory - webhooks and routes can use this process immediately."
     }
 
+    MonolithPersistOutcome.HeldForClaim -> p {
+      classes = setOf("status-ok")
+      strong { +"Install held by the monolith" }
+      +" until a retailer adds the store, and cached in memory."
+    }
+
     is MonolithPersistOutcome.Failed -> p {
       classes = setOf("status-bad")
       strong { +"Saving the token to the monolith failed" }
@@ -300,7 +331,7 @@ private fun FlowContent.renderMonolithPersistBlock(outcome: MonolithPersistOutco
   }
 }
 
-private fun FlowContent.renderWebhookSummary(report: WebhookRegistrationReport) {
+internal fun FlowContent.renderWebhookSummary(report: WebhookRegistrationReport) {
   val summary = "Webhook subscriptions: ${report.activeCount} already active, ${report.addedCount} added, " +
     "${report.updatedCount} updated and ${report.repointedCount} repointed from another URL in this install, " +
     "${report.failures.size} failed, ${report.staleCount} pointing elsewhere, " +
@@ -309,7 +340,7 @@ private fun FlowContent.renderWebhookSummary(report: WebhookRegistrationReport) 
 }
 
 /** One row per handled topic: what the shop is subscribed to, what this run changed, and what points at an old URL. */
-private fun FlowContent.renderWebhookTable(rows: List<WebhookTopicRegistration>) {
+internal fun FlowContent.renderWebhookTable(rows: List<WebhookTopicRegistration>) {
   scrollingTable {
     thead {
       tr {

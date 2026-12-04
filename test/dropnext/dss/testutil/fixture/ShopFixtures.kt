@@ -1,5 +1,7 @@
 package dropnext.dss.testutil.fixture
 
+import dropnext.dss.lib.shopify.graphql.ShopIdentityInfo
+import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.domain.ShopDomain
 import dropnext.dss.domain.ShopifyAdminToken
 
@@ -27,8 +29,19 @@ internal val TEST_ADMIN_TOKEN: ShopifyAdminToken = ShopifyAdminToken("shpat_test
 /** The app secret every signed webhook body and OAuth callback query in the suite is signed with. */
 internal const val TEST_APP_SECRET: String = "shpss_test_app_secret"
 
+/** The key the public app's shop links are signed with: the same value the monolith's tests verify them with. */
+internal const val TEST_SHOP_LINK_KEY: String = "test-shopify-shop-link-key-of-32-characters-or-more"
+
 /** The bearer the monolith-facing routes expect. Thirty-two characters, the length `Config` requires of a real one. */
 internal const val TEST_MONOLITH_TO_DSS_API_KEY: String = "monolith-to-dss-test-api-key-000"
 
 /** The bearer the service presents to the monolith: a value of its own, so a test cannot mix up the two directions. */
 internal const val TEST_DSS_TO_MONOLITH_API_KEY: String = "dss-to-monolith-test-api-key"
+
+/** The shop's identity as `ShopIdentity` answers it: Acme Apparel, in the US, unless a test is about either. */
+internal fun testShopIdentity(
+  shopRef: ShopifyShopRef? = ShopifyShopRef(9988L),
+  domain: ShopDomain = ACME_SHOP,
+  name: String = "Acme Apparel",
+  countryCode: String? = "US",
+): ShopIdentityInfo = ShopIdentityInfo(shopRef = shopRef, domain = domain, name = name, countryCode = countryCode)

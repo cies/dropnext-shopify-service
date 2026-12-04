@@ -128,8 +128,11 @@ Without the sibling, or before it has rendered the document, it skips with a rea
 
 ### Shopify Partner app
 
-The app is custom-distributed: it is not in the App Store, and the consequences are listed under "Shopify app
-distribution" in `CLAUDE.md`.
+There are two apps, and both stay.
+Staging's is custom-distributed (`SHOPIFY_APP_CUSTOM=true`): it is not in the App Store, its settings are kept by hand
+as this section lists them, and the consequences are listed under "Shopify app distribution" in
+`.claude/rules/oauth-install.md`.
+Production's is a public app, a new one with its own client credentials, described by `shopify.app.toml`.
 
 * Set the app's **Allowed redirection URL** to exactly `{DSS_BASE_URL}{OAUTH_REDIRECT_PATH}`
   (the path defaults to `/oauth/callback`).
@@ -144,6 +147,15 @@ distribution" in `CLAUDE.md`.
   * `write_fulfillments`: adding tracking events to a fulfillment, and canceling one.
 * The install subscribes `{DSS_BASE_URL}/webhooks/shopify` to `products/create`, `products/update`,
   `products/delete`, `orders/create` and `app/uninstalled`, and removes any other subscription at that address.
+* Shopify's compliance topics (`customers/data_request`, `customers/redact`, `shop/redact`) cannot be subscribed
+  through the Admin API: an app that declares them in its configuration has them delivered to the same address, and
+  the service forwards each to the monolith (`POST /stores/privacy-requests`).
+* The custom app's settings are kept by hand in the dashboard, and are not described in a
+  `shopify.app.toml` released with the Shopify CLI.
+  A handful of settings that change about once a year does not pay for what the file brings along:
+  the CLI (a Node tool) in a Kotlin repo, `shopify app deploy` as a second release next to `dnc deploy`,
+  and fields of its own to keep right (`application_url`, `embedded`, and the install flow flag beside our own OAuth).
+  The public app, being a new one, starts with one.
 
 
 ### Environment variables
@@ -153,9 +165,11 @@ A value it cannot use fails the boot with a message naming the variable.
 
 | Variable | Required | Description |
 | -------- | -------- | ----------- |
-| `SHOPIFY_APP_CLIENT_ID` | yes | The app's client id, for the OAuth install. |
-| `SHOPIFY_APP_CLIENT_SECRET` | yes | The app's secret: the OAuth HMAC, the code exchange and the webhook HMAC. |
+| `SHOPIFY_APP_CLIENT_ID` | yes | The app's client id, for the OAuth install, the token refresh and the link into the app in the admin (`/admin-app`). The monolith does not have it. |
+| `SHOPIFY_APP_CLIENT_SECRET` | yes | The app's secret: the OAuth HMAC, the code exchange, the token refresh the monolith asks for, and the webhook HMAC. Only this service holds it. |
 | `DSS_BASE_URL` | yes | This service's public `https://` origin (a tunnel in development). |
+| `SHOPIFY_APP_CUSTOM` | no | `true` for the custom app (staging): the monolith's install link, the install page and `PUT /stores/api-key`. Absent or `false` is the public app: installs come from its App Store listing, the callback hands the monolith a pending installation and redirects to the app in the shop's admin, `/app` is the embedded page (which links an unclaimed install to the retailer portal), and `/admin-app` the monolith's link into it. |
+| `SHOPIFY_SHOP_LINK_KEY` | public app | Signs the shop link with which the public app's embedded page sends an unclaimed install to the retailer portal. The same value as the monolith's, never Shopify's client secret. At least 32 characters; required unless `SHOPIFY_APP_CUSTOM=true`. |
 | `OAUTH_REDIRECT_PATH` | no | Default `/oauth/callback`. Must match the app's redirection URL. |
 | `PORT` | no | `8080` when unset; an empty value means the image's `9999`. Anything that is not a port fails the boot. |
 | `MONOLITH_BASE_URL` | yes | The root URL of the monolith's DSS API, such as `https://staging.dropnext.com/api/shopify-service/v1`, without a trailing slash. Its origin is also where the install page sends the merchant on (`/retailer-portal`), so it must be the host the portals are on. |

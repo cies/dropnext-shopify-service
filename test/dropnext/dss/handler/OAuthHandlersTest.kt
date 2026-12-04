@@ -1,17 +1,20 @@
 package dropnext.dss.handler
 
+import dropnext.dss.testutil.fixture.testShopIdentity
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.DssDependencies
 import dropnext.dss.boot.config.Config
 import dropnext.dss.domain.ShopifyAccessScope
 import dropnext.dss.domain.ShopifyAdminToken
+import dropnext.dss.domain.ShopifyRefreshToken
 import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.lib.shopify.graphql.ShopIdentityInfo
 import dropnext.dss.lib.shopify.oauth.HttpShopifyOAuthService
 import dropnext.dss.lib.shopify.oauth.OAuthError
 import dropnext.dss.lib.shopify.oauth.ShopifyAccessGrant
 import dropnext.dss.lib.shopify.oauth.ShopifyOAuthService
+import dropnext.dss.lib.shopify.oauth.ShopifyTokenExpiry
 import dropnext.dss.lib.shopify.token.InMemoryShopTokenStore
 import dropnext.dss.lib.shopify.webhook.ShopifyWebhookTopic
 import dropnext.dss.path.Paths
@@ -41,6 +44,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.http.contentType
 import io.ktor.http.formUrlEncode
+import io.ktor.http.parseQueryString
+import java.time.Duration
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 
@@ -68,6 +75,27 @@ class OAuthHandlersTest {
     val r = client.get("${Paths.install}?shop=!!invalid!!")
     assert(r.status == HttpStatusCode.BadRequest)
     assert("Invalid shop" in r.bodyAsText())
+  }
+
+  /** Shopify asks for `frame-ancestors` on every route that renders HTML; these are only ever opened at the top level. */
+  @Test
+  fun `neither the install nor the callback may be framed, a refusal included`() {
+    val oauth = FakeShopifyOAuthService()
+    withDssApp(deps(oauth = oauth, shopify = FakeShopifyGraphqlService(ACME_SHOP))) { client ->
+      val refused = client.get("${Paths.install}?shop=!!invalid!!")
+      val redirected = client.get("${Paths.install}?shop=acme.myshopify.com")
+      val forged = client.get("${Paths.defaultOAuthCallback}?shop=acme.myshopify.com&code=c&state=s&hmac=${"00".repeat(32)}")
+      val installPage = client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP)))
+
+      assert(refused.status == HttpStatusCode.BadRequest)
+      assert(refused.headers["Content-Security-Policy"] == "frame-ancestors 'none'")
+      assert(redirected.status == HttpStatusCode.Found)
+      assert(redirected.headers["Content-Security-Policy"] == "frame-ancestors 'none'")
+      assert(forged.status == HttpStatusCode.Forbidden)
+      assert(forged.headers["Content-Security-Policy"] == "frame-ancestors 'none'")
+      assert(installPage.status == HttpStatusCode.OK)
+      assert(installPage.headers["Content-Security-Policy"] == "frame-ancestors 'none'")
+    }
   }
 
   /** The real service builds the URL: the redirect target is what Shopify has to accept. */
@@ -137,7 +165,7 @@ class OAuthHandlersTest {
   fun `oauth callback happy path exchanges the code, caches the token and renders the install page`() {
     val tokens = InMemoryShopTokenStore()
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
+      shopIdentityResult = Success(testShopIdentity(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
     }
     withFakeShopifyServer { oauthServer, rewritingClient ->
       val config = testConfig(monolithBaseUrl = "https://portal.test/api/shopify-service/v1")
@@ -157,7 +185,7 @@ class OAuthHandlersTest {
         assert("""<a href="https://portal.test/retailer-portal" class="button">Continue to DropNext</a>""" in page)
         assert("Reference for support: <code>install-trace-1</code>" in page)
         assert(tokens.cached(ACME_SHOP) == ShopifyAdminToken("shpat_fake_admin_token"))
-        assert("\"code\":\"abc-code\"" in oauthServer.oauthCalls.single())
+        assert(parseQueryString(oauthServer.oauthCalls.single())["code"] == "abc-code")
         assert(shopify.shopIdentityCalls.size == 1)
         // Each known topic was registered once via the workflow.
         assert(shopify.registerWebhookCalls.size == ShopifyWebhookTopic.known.size)
@@ -276,7 +304,7 @@ class OAuthHandlersTest {
     val tokens = InMemoryShopTokenStore()
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = CANONICAL_ACME_SHOP))
+      shopIdentityResult = Success(testShopIdentity(shopRef = ShopifyShopRef(9988L), domain = CANONICAL_ACME_SHOP))
     }
     val oauth = FakeShopifyOAuthService()
     withDssApp(deps(oauth = oauth, monolith = monolith, tokens = tokens, shopify = shopify)) { client ->
@@ -305,6 +333,159 @@ class OAuthHandlersTest {
     assert(persisted.missingAccessScopes == listOf(ShopifyAccessScope.entries.first().handle))
   }
 
+  // ---------- expiring tokens ----------
+
+  /**
+   * An hour from when the class runs, as a fresh grant's is: the callback's cache hands out no token inside its margin,
+   * so a fixed instant made these cases fail once the wall clock passed it.
+   */
+  private val expiringGrantExpiresAt = Instant.now().plus(Duration.ofHours(1)).truncatedTo(ChronoUnit.SECONDS)
+
+  private val expiringGrant = ShopifyAccessGrant(
+    token = ShopifyAdminToken("shpat_fake_admin_token"),
+    scopeHandles = ShopifyAccessScope.entries.map { it.handle },
+    expiry = ShopifyTokenExpiry(
+      expiresAt = expiringGrantExpiresAt,
+      expiresInSeconds = 3600,
+      refreshToken = ShopifyRefreshToken("shprt_must_not_leak"),
+      refreshTokenExpiresInSeconds = 7776000,
+    ),
+  )
+
+  /** The monolith keeps the refresh token and refreshes; this service caches the token until shortly before its expiry. */
+  @Test
+  fun `oauth callback hands the monolith the refresh token and the lifetimes, and caches the token with its expiry`() {
+    val tokens = InMemoryShopTokenStore()
+    val monolith = FakeMonolithService()
+    val oauth = FakeShopifyOAuthService().apply { exchangeCodeResult = Success(expiringGrant) }
+    withDssApp(deps(oauth = oauth, monolith = monolith, tokens = tokens, shopify = FakeShopifyGraphqlService(ACME_SHOP))) { client ->
+      assert(client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP))).status == HttpStatusCode.OK)
+    }
+    val persisted = monolith.putStoreApiKeyCalls.single()
+    assert(persisted.refreshToken == "shprt_must_not_leak")
+    assert(persisted.expiresIn == 3600L)
+    assert(persisted.refreshTokenExpiresIn == 7776000L)
+    assert(tokens.expiresAt(ACME_SHOP) == expiringGrantExpiresAt)
+  }
+
+  @Test
+  fun `oauth callback with a non-expiring token hands the monolith no refresh token`() {
+    val monolith = FakeMonolithService()
+    val oauth = FakeShopifyOAuthService()
+    withDssApp(deps(oauth = oauth, monolith = monolith, shopify = FakeShopifyGraphqlService(ACME_SHOP))) { client ->
+      assert(client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP))).status == HttpStatusCode.OK)
+    }
+    val persisted = monolith.putStoreApiKeyCalls.single()
+    assert(persisted.refreshToken == null && persisted.expiresIn == null && persisted.refreshTokenExpiresIn == null)
+  }
+
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `the refresh token appears in no log line and on no page`() {
+    val oauth = FakeShopifyOAuthService().apply { exchangeCodeResult = Success(expiringGrant) }
+    val shopify = FakeShopifyGraphqlService(ACME_SHOP)
+    lateinit var page: String
+    val lines = capturingLogs {
+      withDssApp(deps(oauth = oauth, shopify = shopify)) { client ->
+        val r = client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP)))
+        assert(r.status == HttpStatusCode.OK)
+        page = r.bodyAsText()
+      }
+    }
+    assert(lines.isNotEmpty())
+    assert(lines.none { "shprt_must_not_leak" in it })
+    assert("shprt_must_not_leak" !in page)
+  }
+
+  // ---------- the public app: the install is held for a retailer, and the browser goes to the app in the admin ----------
+
+  /** Shopify asks an app to take the merchant to its own UI after the grant; that page links on to DropNext. */
+  @Test
+  fun `the public app's callback hands the monolith a pending installation and sends the browser to the app`() {
+    val monolith = FakeMonolithService()
+    val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
+      shopIdentityResult = Success(testShopIdentity(name = "Acme Apparel", countryCode = "US"))
+    }
+    val oauth = FakeShopifyOAuthService().apply { exchangeCodeResult = Success(expiringGrant) }
+    val config = testConfig(monolithBaseUrl = "https://portal.test/api/shopify-service/v1", appCustom = false)
+    val tokens = InMemoryShopTokenStore()
+    withDssApp(deps(config, oauth = oauth, monolith = monolith, shopify = shopify, tokens = tokens)) { client ->
+      val r = client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP)))
+
+      assert(r.status == HttpStatusCode.Found)
+      assert(r.headers[HttpHeaders.CacheControl] == "no-store, no-cache, must-revalidate")
+      assert(r.headers["Referrer-Policy"] == "no-referrer")
+      assert(r.headers[HttpHeaders.Location] == "https://acme.myshopify.com/admin/apps/client-id-test")
+    }
+    val held = monolith.putPendingInstallationCalls.single()
+    assert(held.shopifyShopDomain == "acme.myshopify.com")
+    assert(held.shopifyShopRef == 9988L)
+    assert(held.shopName == "Acme Apparel")
+    assert(held.shopCountryCode == "US")
+    assert(held.apiKey == "shpat_fake_admin_token")
+    // Until a retailer claims it, the token is no store's: the cache would keep it past a discard.
+    assert(tokens.cached(ACME_SHOP) == null)
+    assert(held.refreshToken == "shprt_must_not_leak")
+    assert(held.expiresIn == 3600L)
+    assert(held.refreshTokenExpiresIn == 7776000L)
+    assert(held.grantedAccessScopes == ShopifyAccessScope.entries.map { it.handle })
+    assert(held.missingAccessScopes.isEmpty())
+    assert(monolith.putStoreApiKeyCalls.isEmpty())
+    assert(shopify.registerWebhookCalls.size == ShopifyWebhookTopic.known.size)
+    // No store reads a count, so the install does not ask for one.
+    assert(shopify.productCountCalls.isEmpty())
+  }
+
+  /** The public path builds another request than the custom app's, which the leak test above covers. */
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `the public app's callback logs the refresh token nowhere, and sends it nowhere but the monolith`() {
+    val monolith = FakeMonolithService()
+    val oauth = FakeShopifyOAuthService().apply { exchangeCodeResult = Success(expiringGrant) }
+    val config = testConfig(appCustom = false)
+    val captured = capturingLogs {
+      withDssApp(deps(config, oauth = oauth, monolith = monolith, shopify = FakeShopifyGraphqlService(ACME_SHOP))) { client ->
+        client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP)))
+      }
+    }
+    val response = captured.value
+
+    assert(response.status == HttpStatusCode.Found)
+    assert("shprt_must_not_leak" !in response.headers[HttpHeaders.Location]!!)
+    assert(captured.isNotEmpty())
+    assert(captured.none { "shprt_must_not_leak" in it })
+    assert(monolith.putPendingInstallationCalls.single().refreshToken == "shprt_must_not_leak")
+  }
+
+  @Test
+  fun `the public app's callback whose install the monolith did not hold renders the error page and redirects nowhere`() {
+    val monolith = FakeMonolithService().apply { putPendingInstallationStatus = 500 }
+    val oauth = FakeShopifyOAuthService()
+    val config = testConfig(appCustom = false)
+    withDssApp(deps(config, oauth = oauth, monolith = monolith, shopify = FakeShopifyGraphqlService(ACME_SHOP))) { client ->
+      val r = client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP))) { header("X-Trace-Id", "held-trace-1") }
+
+      assert(r.status == HttpStatusCode.OK)
+      assert(r.headers[HttpHeaders.Location] == null)
+      val page = r.bodyAsText()
+      assert("<h1>DropNext could not add ${ACME_SHOP.normalizedShopifyHost}</h1>" in page)
+      assert("Reference for support: <code>held-trace-1</code>" in page)
+    }
+    assert(monolith.putPendingInstallationCalls.size == 1)
+  }
+
+  @Test
+  fun `the custom app's callback stores the token on the store, as before`() {
+    val monolith = FakeMonolithService()
+    val oauth = FakeShopifyOAuthService()
+    withDssApp(deps(testConfig(appCustom = true), oauth, monolith = monolith, shopify = FakeShopifyGraphqlService(ACME_SHOP))) {
+      client ->
+      assert(client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP))).status == HttpStatusCode.OK)
+    }
+    assert(monolith.putStoreApiKeyCalls.size == 1)
+    assert(monolith.putPendingInstallationCalls.isEmpty())
+  }
+
   // ---------- what the callback must not log ----------
 
   /** The callback handles a code, an HMAC, a state and a fresh token in one request: the path most worth checking for a leak. */
@@ -312,7 +493,7 @@ class OAuthHandlersTest {
   @ResourceLock(GLOBAL_LOG_REGISTRY)
   fun `the oauth callback logs neither the code, the hmac, the state nor the token`() {
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
+      shopIdentityResult = Success(testShopIdentity(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
     }
     val oauth = FakeShopifyOAuthService()
     val state = oauth.signedState(ACME_SHOP)

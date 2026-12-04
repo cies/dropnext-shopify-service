@@ -21,6 +21,12 @@ object Paths {
   // --- Shopify OAuth ---
   const val install = "/install"
 
+  /** The public app's `application_url`: the page Shopify shows in the shop's admin (`shopify.app.toml`). */
+  const val app = "/app"
+
+  /** Redirects to the app in the shop's admin, which only this service can name: its address holds the client id. */
+  const val adminApp = "/admin-app"
+
   /** Default OAuth callback path; the actual value comes from `Config.oauthRedirectPath` (env `OAUTH_REDIRECT_PATH`). */
   const val defaultOAuthCallback = "/oauth/callback"
 
@@ -35,4 +41,5 @@ object Paths {
   const val productsFetch = "/products/fetch"
   const val storesShopifyStatus = "/stores/shopify-status"
   const val storesShopifyWebhooksRegister = "/stores/shopify-webhooks/register"
+  const val storesShopifyTokenRefresh = "/stores/shopify-token/refresh"
 }

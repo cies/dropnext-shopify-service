@@ -1,5 +1,6 @@
 package dropnext.dss.lib.shopify.graphql
 
+import dropnext.dss.testutil.fixture.testShopIdentity
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.boot.config.Config
@@ -76,7 +77,9 @@ import dropnext.graphql.generated.productscount.Count
 import dropnext.graphql.generated.registerwebhook.UserError as RegisterUserError
 import dropnext.graphql.generated.registerwebhook.WebhookSubscription as CreatedSubscription
 import dropnext.graphql.generated.registerwebhook.WebhookSubscriptionCreatePayload
+import dropnext.graphql.generated.enums.CountryCode
 import dropnext.graphql.generated.shopidentity.Shop as ShopIdentityShop
+import dropnext.graphql.generated.shopidentity.ShopAddress as ShopIdentityShopAddress
 import dropnext.graphql.generated.updatewebhooksubscription.UserError as UpdateUserError
 import dropnext.graphql.generated.updatewebhooksubscription.WebhookSubscription as UpdatedSubscription
 import dropnext.graphql.generated.updatewebhooksubscription.WebhookSubscriptionUpdatePayload
@@ -133,6 +136,18 @@ class HttpShopifyGraphqlServiceTest {
   }
 
   @Test
+  fun `shopIdentity answers the shop's name and own country, and no country Shopify does not name`() = runBlocking {
+    stubShopIdentity(name = "Acme Apparel", countryCode = CountryCode.NL)
+    val named = shopify.shopIdentity().successValue()
+    stubShopIdentity(countryCode = null)
+    val unnamed = shopify.shopIdentity().successValue()
+
+    assert(named.name == "Acme Apparel")
+    assert(named.countryCode == "NL")
+    assert(unnamed.countryCode == null)
+  }
+
+  @Test
   fun `every request carries the shop's Admin token`() = runBlocking {
     stubShopIdentity()
     shopify.shopIdentity()
@@ -143,7 +158,7 @@ class HttpShopifyGraphqlServiceTest {
   fun `shopIdentity answers the numeric shop id and the canonical domain`() = runBlocking {
     stubShopIdentity(id = "gid://shopify/Shop/9988", domain = "Acme.myshopify.com")
     val result = shopify.shopIdentity()
-    assert(result == Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP)))
+    assert(result == Success(testShopIdentity(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP)))
   }
 
   @Test
@@ -539,7 +554,7 @@ class HttpShopifyGraphqlServiceTest {
 
   @Test
   fun `top-level errors are a GraphqlError even when data is present`() = runBlocking {
-    fake.stubRaw("ShopIdentity", """{"data":{"shop":{"id":"gid://shopify/Shop/1","myshopifyDomain":"acme.myshopify.com"}},"errors":[{"message":"Throttled"}]}""")
+    fake.stubRaw("ShopIdentity", """{"data":{"shop":{"id":"gid://shopify/Shop/1","myshopifyDomain":"acme.myshopify.com","name":"Acme Apparel","shopAddress":{"countryCodeV2":"US"}}},"errors":[{"message":"Throttled"}]}""")
     val result = shopify.shopIdentity()
     assert(result is Failure)
     assert(result.failureReason() == ShopifyError.GraphqlError("Throttled"))
@@ -1526,7 +1541,7 @@ class HttpShopifyGraphqlServiceTest {
   fun `an empty errors array is not a failure`() = runBlocking {
     fake.stubRaw(
       "ShopIdentity",
-      """{"data":{"shop":{"id":"gid://shopify/Shop/1","myshopifyDomain":"acme.myshopify.com"}},"errors":[]}""",
+      """{"data":{"shop":{"id":"gid://shopify/Shop/1","myshopifyDomain":"acme.myshopify.com","name":"Acme Apparel","shopAddress":{"countryCodeV2":"US"}}},"errors":[]}""",
     )
     assert(shopify.shopIdentity().successValue().shopRef == ShopifyShopRef(1L))
   }
@@ -1646,10 +1661,21 @@ class HttpShopifyGraphqlServiceTest {
   }
 
   private fun stubShopIdentity(
-id: String = "gid://shopify/Shop/1", domain: String = "acme.myshopify.com") {
+    id: String = "gid://shopify/Shop/1",
+    domain: String = "acme.myshopify.com",
+    name: String = "Acme Apparel",
+    countryCode: CountryCode? = CountryCode.US,
+  ) {
     fake.stubData(
       "ShopIdentity",
-      ShopIdentity.Result(shop = ShopIdentityShop(id = id, myshopifyDomain = domain)),
+      ShopIdentity.Result(
+        shop = ShopIdentityShop(
+          id = id,
+          myshopifyDomain = domain,
+          name = name,
+          shopAddress = ShopIdentityShopAddress(countryCodeV2 = countryCode),
+        ),
+      ),
       ShopIdentity.Result.serializer(),
     )
   }

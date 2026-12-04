@@ -40,6 +40,7 @@ data class WebhookDeliveryReport(
       is WebhookMirrorOutcome.Skipped -> "skipped"
       is WebhookMirrorOutcome.ShopifyFailed, is WebhookMirrorOutcome.MonolithFailed,
       is WebhookMirrorOutcome.TokenUnavailable, is WebhookMirrorOutcome.TimedOut, is WebhookMirrorOutcome.Overloaded,
+      is WebhookMirrorOutcome.PrivacyRequestNotRecorded,
         -> "failed"
     }
 
@@ -52,6 +53,7 @@ data class WebhookDeliveryReport(
       is WebhookMirrorOutcome.TokenUnavailable -> "token_unavailable"
       is WebhookMirrorOutcome.TimedOut -> "timed_out"
       is WebhookMirrorOutcome.Overloaded -> "overloaded"
+      is WebhookMirrorOutcome.PrivacyRequestNotRecorded -> outcome.label
     }
 
   /** Shopify's `extensions.code` values (`THROTTLED`, `ACCESS_DENIED`): as countable as the label, and they say which Graphql error it was. */
@@ -89,6 +91,12 @@ data class WebhookDeliveryReport(
       is WebhookMirrorOutcome.TokenUnavailable,
       is WebhookMirrorOutcome.TimedOut, is WebhookMirrorOutcome.Overloaded,
         -> if (outcome.isTransient) LogLevel.WARN else LogLevel.ERROR
+      // Shopify redelivers it either way; only a monolith that did not answer, or answered a `5xx`, may heal by itself.
+      is WebhookMirrorOutcome.PrivacyRequestNotRecorded -> when (val error = outcome.monolithError) {
+        is MonolithError.Transport -> LogLevel.WARN
+        is MonolithError.Rejected -> if (error.status >= 500) LogLevel.WARN else LogLevel.ERROR
+        is MonolithError.Undecodable, null -> LogLevel.ERROR
+      }
     }
 
   enum class LogLevel { INFO, WARN, ERROR }

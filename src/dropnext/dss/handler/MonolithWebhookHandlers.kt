@@ -16,6 +16,7 @@ import dropnext.dss.domain.MonolithPersistOutcome
 import dropnext.dss.domain.ShopifyAdminToken
 import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.domain.ShopifyRateBudget
+import dropnext.dss.domain.ShopifyRefreshToken
 import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.lib.ktor.DssError
 import dropnext.dss.lib.ktor.inWholeSecondsRoundedUp
@@ -24,6 +25,7 @@ import dropnext.dss.lib.ktor.respondError
 import dropnext.dss.lib.monolith.MonolithService
 import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlServiceFactory
+import dropnext.dss.lib.shopify.oauth.ShopifyTokenExpiry
 import dropnext.dss.lib.shopify.token.ShopTokenStore
 import dropnext.dss.lib.slf4j.SHOP_MDC_KEY
 import dropnext.dss.lib.slf4j.withMdcEntries
@@ -46,6 +48,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receive
 import io.ktor.server.util.getOrFail
 import java.time.Clock
+import java.time.Instant
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -209,8 +212,9 @@ class MonolithWebhookHandlers(
     withMdcEntries(SHOP_MDC_KEY to shop.normalizedShopifyHost) {
       val token = ShopifyAdminToken(request.apiKey)
       val shopRef = request.shopifyShopRef?.let(::ShopifyShopRef)
+      val tokenExpiry = tokenExpiryOf(request, receivedAt = clock.instant())
 
-      shopTokens.remember(shop, token)
+      shopTokens.remember(shop, token, tokenExpiry?.expiresAt)
       log.info { "PUT stores/api-key: token cached in memory" }
 
       // Forwarded as they came: the monolith sends none, and a caller that knows the grant is the one to say it.
@@ -221,6 +225,7 @@ class MonolithWebhookHandlers(
         token,
         grantedAccessScopes = request.grantedAccessScopes,
         missingAccessScopes = request.missingAccessScopes,
+        tokenExpiry = tokenExpiry,
       )
       when (persisted) {
         is MonolithPersistOutcome.Persisted -> call.respondContract(
@@ -228,9 +233,27 @@ class MonolithWebhookHandlers(
           UpdateStoreApiKeyResponse(storeId = persisted.storeId.value),
         )
         is MonolithPersistOutcome.Failed -> call.respondError(persisted.toDssError())
+        // Only the public app's OAuth callback holds a pending installation, never this route.
+        MonolithPersistOutcome.HeldForClaim -> error("PUT /stores/api-key answered a pending installation")
       }
     }
   }
+}
+
+/**
+ * An expiring token's expiry, as the caller sent it: all three fields, counted from now, or none (a token that does not
+ * expire). The validator refused a partial set before this runs.
+ */
+private fun tokenExpiryOf(request: UpdateStoreApiKeyRequest, receivedAt: Instant): ShopifyTokenExpiry? {
+  val refreshToken = request.refreshToken ?: return null
+  val expiresIn = request.expiresIn ?: return null
+  val refreshTokenExpiresIn = request.refreshTokenExpiresIn ?: return null
+  return ShopifyTokenExpiry(
+    expiresAt = receivedAt.plusSeconds(expiresIn),
+    expiresInSeconds = expiresIn,
+    refreshToken = ShopifyRefreshToken(refreshToken),
+    refreshTokenExpiresInSeconds = refreshTokenExpiresIn,
+  )
 }
 
 /**

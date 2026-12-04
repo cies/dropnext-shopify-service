@@ -12,12 +12,15 @@ import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlServiceFactory
 import dropnext.dss.lib.shopify.token.ShopLookup
 import dropnext.dss.lib.shopify.token.ShopTokenStore
 import dropnext.dss.lib.shopify.webhook.ShopifyHmacVerifierService
+import dropnext.dss.lib.shopify.webhook.ShopifyPrivacyRequestPayload
+import dropnext.dss.lib.shopify.webhook.ShopifyPrivacyRequestReading
 import dropnext.dss.lib.shopify.webhook.ShopifyWebhookTopic
 import dropnext.dss.lib.shopify.webhook.graphqlResourceRefFromShopifyWebhook
 import dropnext.dss.lib.shopify.webhook.productRefFromProductWebhook
 import dropnext.dss.lib.shopify.webhook.shopDomainFromAppUninstalledWebhook
 import dropnext.dss.lib.shopify.webhook.shopDomainFromWebhook
 import dropnext.dss.lib.shopify.webhook.shopRefFromAppUninstalledWebhook
+import dropnext.dss.lib.shopify.webhook.shopifyPrivacyRequestFromWebhook
 import dropnext.dss.lib.slf4j.SHOP_MDC_KEY
 import dropnext.dss.lib.slf4j.currentTraceId
 import dropnext.dss.lib.slf4j.withMdcEntries
@@ -26,6 +29,7 @@ import dropnext.dss.workflow.WebhookMirrorOutcome
 import dropnext.dss.workflow.WebhookSkipReason
 import dropnext.dss.workflow.deleteShopifyProductFromMonolith
 import dropnext.dss.workflow.forwardAppUninstallToMonolith
+import dropnext.dss.workflow.forwardShopifyPrivacyRequestToMonolith
 import dropnext.dss.workflow.isTransient
 import dropnext.dss.workflow.reportShopifyAccessProblem
 import dropnext.dss.workflow.syncShopifyOrderToMonolith
@@ -132,12 +136,15 @@ class ShopifyWebhookHandlers(
     val bodyString = body.decodeToString()
     log.debug { "Webhook verified topic=${topic.raw} shopDomainHeader=$shopDomainHeader bodyBytes=${body.size}" }
 
-    // An uninstall's body is the shop itself, and the HMAC covers the body alone: its shop is read where it is proven.
-    // Every other topic's body names no shop, so there the header has to do.
+    // An uninstall's body is the shop itself, and a compliance topic's names it, and the HMAC covers the body alone:
+    // their shop is read where it is proven. Every other topic's body names no shop, so there the header has to do.
+    val privacyRequest = (topic as? ShopifyWebhookTopic.Compliance)?.let { shopifyPrivacyRequestFromWebhook(it, bodyString) }
     val shop = when (topic) {
       ShopifyWebhookTopic.AppUninstalled -> shopDomainFromAppUninstalledWebhook(bodyString)
+      is ShopifyWebhookTopic.Compliance -> (privacyRequest as? ShopifyPrivacyRequestReading.Read)?.payload?.shop
       else -> shopDomainFromWebhook(shopDomainHeader, bodyString)
     }
+    if (topic is ShopifyWebhookTopic.Compliance && shop != null) warnOfAnotherShopInTheHeader(topic, shop, shopDomainHeader)
     val delivery = WebhookDelivery(
       webhookRef = call.request.headers["X-Shopify-Webhook-Id"]?.let(::ShopifyWebhookRef),
       triggeredAt = call.request.headers["X-Shopify-Triggered-At"]?.let(::parseTriggeredAt),
@@ -147,12 +154,15 @@ class ShopifyWebhookHandlers(
     // does not: its shop header was never verified.
     withMdcEntries(SHOP_MDC_KEY to shop?.normalizedShopifyHost) {
       val outcome = when {
+        // A compliance request is never acknowledged unrecorded: a redelivery is the only way it may yet be.
+        privacyRequest is ShopifyPrivacyRequestReading.Unreadable ->
+          WebhookMirrorOutcome.PrivacyRequestNotRecorded(privacyRequest.label)
         shop == null -> WebhookMirrorOutcome.Skipped(WebhookSkipReason.NO_SHOP_DOMAIN)
         !mirrorSlots.tryAcquire() -> WebhookMirrorOutcome.Overloaded
         else -> try {
           val mirrorStarted = timeSource.markNow()
           val mirrored = mirrorWithinBudget(monolithService, mirrorBudget, writeGrace) { monolith ->
-            mirror(topic, shop, bodyString, delivery, monolith)
+            mirror(topic, shop, bodyString, delivery, monolith, (privacyRequest as? ShopifyPrivacyRequestReading.Read)?.payload)
           }
           if (mirrored is WebhookMirrorOutcome.ShopifyFailed) {
             // After the mirror's own work, in what is left of its budget: the report competes with nothing, and the
@@ -194,6 +204,7 @@ class ShopifyWebhookHandlers(
     bodyString: String,
     delivery: WebhookDelivery,
     monolith: MonolithService,
+    privacyRequest: ShopifyPrivacyRequestPayload?,
   ): WebhookMirrorOutcome =
     when (topic) {
       ShopifyWebhookTopic.ProductsCreate, ShopifyWebhookTopic.ProductsUpdate -> withShopifyService(shop) { shopify ->
@@ -230,10 +241,25 @@ class ShopifyWebhookHandlers(
         forward.outcome
       }
 
+      // Needs no Admin token: a shop/redact comes for a shop whose token is long revoked.
+      is ShopifyWebhookTopic.Compliance -> {
+        // The ref is what makes a redelivery idempotent at the monolith, and Shopify always sends one.
+        val webhookRef = delivery.webhookRef ?: return WebhookMirrorOutcome.PrivacyRequestNotRecorded("no_webhook_ref")
+        val payload = checkNotNull(privacyRequest) { "A compliance delivery is mirrored only once its body was read" }
+        forwardShopifyPrivacyRequestToMonolith(monolith, topic, payload, webhookRef)
+      }
+
       is ShopifyWebhookTopic.Other -> skipped(WebhookSkipReason.TOPIC_NOT_MIRRORED)
     }
 
   private fun skipped(reason: WebhookSkipReason) = WebhookMirrorOutcome.Skipped(reason)
+
+  /** The signed body's shop is the one acted on; a header naming another changes nothing, but is worth a look. */
+  private fun warnOfAnotherShopInTheHeader(topic: ShopifyWebhookTopic, shop: ShopDomain, shopDomainHeader: String?) {
+    val headerShop = shopDomainHeader?.let(ShopDomain::parse) ?: return
+    if (headerShop == shop) return
+    log.warn { "Webhook header names another shop than its signed body: topic=${topic.raw} bodyShop=$shop headerShop=$headerShop" }
+  }
 
   /**
    * Runs [block] with the shop's Graphql service. A shop without a token is skipped; the delivery's summary line, at

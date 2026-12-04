@@ -11,7 +11,9 @@ import dropnext.dss.boot.warmup.warmUpBeforeTakingTraffic
 import dropnext.dss.handler.DiagnosticsHandlers
 import dropnext.dss.handler.MAX_CONCURRENT_MIRRORS
 import dropnext.dss.handler.MonolithWebhookHandlers
+import dropnext.dss.handler.EmbeddedAppHandlers
 import dropnext.dss.handler.OAuthHandlers
+import dropnext.dss.handler.StoreFormLink
 import dropnext.dss.handler.ShopifyWebhookHandlers
 import dropnext.dss.handler.WEBHOOK_MIRROR_BUDGET
 import dropnext.dss.handler.WEBHOOK_MONOLITH_MAX_RETRIES
@@ -59,6 +61,7 @@ class DssDependencies(
   val diagnosticsHandlers: DiagnosticsHandlers,
   val shopifyStoreHandlers: ShopifyStoreHandlers,
   val oauthHandlers: OAuthHandlers,
+  val embeddedAppHandlers: EmbeddedAppHandlers,
   val shopifyWebhookHandlers: ShopifyWebhookHandlers,
   val monolithWebhookHandlers: MonolithWebhookHandlers,
   /** What `/health` reads; [dssModule] marks it once the warm-up is done, whatever the outcome. */
@@ -123,7 +126,12 @@ fun dssDependencies(
     } else {
       monolithService
     },
-  shopTokens: ShopTokenStore = InMemoryShopTokenStore { shop ->
+  /**
+   * The wall clock: when a webhook delivery was received, when an access problem was observed, and whether a cached
+   * token is about to expire. A test hands in a fixed one to assert what was printed or reported.
+   */
+  clock: Clock = Clock.systemUTC(),
+  shopTokens: ShopTokenStore = InMemoryShopTokenStore(clock = clock) { shop ->
     resolveShopTokenFromMonolith(monolithService, shop)
   },
   shopifyGraphqlServiceFactory: ShopifyGraphqlServiceFactory = HttpShopifyGraphqlServiceFactory(
@@ -136,16 +144,12 @@ fun dssDependencies(
     clientId = config.appClientId,
     clientSecret = config.appClientSecret,
     redirectUrl = config.redirectUrl,
+    clock = clock,
   ),
   shopifyHmacVerifierService: ShopifyHmacVerifierService = ShopifyHmacVerifierService(config.appClientSecret),
   webhookMirrorBudget: Duration = WEBHOOK_MIRROR_BUDGET,
   webhookWriteGrace: Duration = WEBHOOK_WRITE_GRACE,
   webhookMirrorSlots: Semaphore = Semaphore(MAX_CONCURRENT_MIRRORS),
-  /**
-   * The wall clock: when a webhook delivery was received, and when an access problem was observed.
-   * A test hands in a fixed one to assert what was printed or reported.
-   */
-  clock: Clock = Clock.systemUTC(),
   /** What a delivery's `tookMs` is measured with. */
   webhookTimeSource: TimeSource = TimeSource.Monotonic,
   /** How the monolith-facing reads wait for a shop's Shopify bucket; a test hands in one that records instead. */
@@ -172,16 +176,33 @@ fun dssDependencies(
     config.dssBaseUrl,
     shopifyGraphqlServiceFactory,
     monolithService,
+    oauthClient,
+    shopTokens,
     clock,
   ),
   oauthHandlers = OAuthHandlers(
     config.dssBaseUrl,
     config.portalBaseUrl + OutBoundMonolithPortalPaths.retailerPortalRoot,
+    config.appCustom,
+    config.appClientId,
     oauthClient,
     shopifyGraphqlServiceFactory,
     monolithService,
     shopTokens,
     shopifyHmacVerifierService,
+  ),
+  embeddedAppHandlers = EmbeddedAppHandlers(
+    // The link key is there exactly when the app is the public one: `Config.from` requires it of the public app alone.
+    storeFormLink = config.shopLinkKey?.let { key ->
+      StoreFormLink(config.portalBaseUrl + OutBoundMonolithPortalPaths.createShopifyStore, key, clock)
+    },
+    appClientId = config.appClientId,
+    dssBaseUrl = config.dssBaseUrl,
+    portalUrl = config.portalBaseUrl + OutBoundMonolithPortalPaths.retailerPortalRoot,
+    monolithService = monolithService,
+    shopifyGraphqlServiceFactory = shopifyGraphqlServiceFactory,
+    shopifyHmacVerifierService = shopifyHmacVerifierService,
+    clock = clock,
   ),
   shopifyWebhookHandlers = ShopifyWebhookHandlers(
     shopifyGraphqlServiceFactory,

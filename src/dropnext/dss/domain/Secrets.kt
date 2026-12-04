@@ -17,9 +17,27 @@ value class ShopifyAdminToken(val value: String) {
   override fun toString() = "***"
 }
 
+/**
+ * The refresh token of a shop's expiring Admin token, which buys the next pair. Only the monolith refreshes, so this
+ * passes through once, from the code exchange to the monolith, and is never cached or logged.
+ */
+@JvmInline
+value class ShopifyRefreshToken(val value: String) {
+  override fun toString() = "***"
+}
+
 /** The app's client secret: signs the OAuth `state`, verifies the callback HMAC and every webhook body. */
 @JvmInline
 value class ShopifyAppSecret(val value: String) {
+  override fun toString() = "***"
+}
+
+/**
+ * Signs the shop link the OAuth callback of the public app redirects a browser to the retailer portal with, which proves
+ * there which shop the app was just installed on. Shared with the monolith only, never Shopify's client secret.
+ */
+@JvmInline
+value class ShopifyShopLinkKey(val value: String) {
   override fun toString() = "***"
 }
 

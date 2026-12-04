@@ -73,7 +73,8 @@ class LayerSecretsJsonTest {
 
   @Test
   fun `a JSON entry reaches Config like a real variable`() {
-    val json = """{"LOGFLARE_API_KEY":"logflare-key","LOGFLARE_SOURCE_NAME":"dropnext.dss"}"""
+    val shopLinkKey = "k".repeat(32)
+    val json = """{"LOGFLARE_API_KEY":"logflare-key","LOGFLARE_SOURCE_NAME":"dropnext.dss","SHOPIFY_SHOP_LINK_KEY":"$shopLinkKey"}"""
     val env = mapOf(
       "SHOPIFY_APP_CLIENT_ID" to "good-id",
       "SHOPIFY_APP_CLIENT_SECRET" to "good-secret",
@@ -85,6 +86,7 @@ class LayerSecretsJsonTest {
     )
     val config = Config.from(layerSecretsJson(env).variables)
     assert(config.logflareEnabled)
+    assert(config.shopLinkKey?.value == shopLinkKey)
   }
 
   @Test

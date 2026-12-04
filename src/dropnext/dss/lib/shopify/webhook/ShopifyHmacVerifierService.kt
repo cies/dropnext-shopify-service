@@ -16,7 +16,8 @@ import java.util.Base64
  */
 class ShopifyHmacVerifierService(private val clientSecret: ShopifyAppSecret) {
 
-  fun verifyOAuthCallback(params: Parameters, hmacHex: String): Boolean {
+  /** Any query Shopify signs with the app secret: the OAuth callback's, and the one it loads the embedded page with. */
+  fun verifySignedQuery(params: Parameters, hmacHex: String): Boolean {
     // Shopify: remove hmac/signature, sort by key, join with "&" as in query string (see OAuth docs).
     val message = params.entries()
       .asSequence()

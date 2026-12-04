@@ -1,16 +1,19 @@
 package dropnext.dss.workflow
 
+import dropnext.dss.testutil.fixture.testShopIdentity
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.domain.MonolithPersistOutcome
 import dropnext.dss.domain.ProductCount
 import dropnext.dss.domain.ShopifyAccessScope
 import dropnext.dss.domain.ShopifyAdminToken
+import dropnext.dss.domain.ShopifyRefreshToken
 import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.domain.StoreId
 import dropnext.dss.domain.WebhookTopicStatus
 import dropnext.dss.lib.shopify.graphql.ShopIdentityInfo
 import dropnext.dss.lib.shopify.graphql.ShopifyError
+import dropnext.dss.lib.shopify.oauth.ShopifyTokenExpiry
 import dropnext.dss.lib.shopify.token.InMemoryShopTokenStore
 import dropnext.dss.lib.shopify.webhook.ShopifyWebhookTopic
 import dropnext.dss.testutil.fake.FakeMonolithService
@@ -19,6 +22,7 @@ import dropnext.dss.testutil.fixture.ACME_SHOP
 import dropnext.dss.testutil.fixture.CANONICAL_ACME_SHOP
 import dropnext.dss.testutil.helper.GLOBAL_LOG_REGISTRY
 import dropnext.dss.testutil.helper.capturingLogs
+import java.time.Instant
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
@@ -47,7 +51,7 @@ class InstallShopTest {
     val tokens = InMemoryShopTokenStore()
     val monolith = FakeMonolithService().apply { putStoreApiKeyStoreId = 4242L }
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
+      shopIdentityResult = Success(testShopIdentity(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
       productCountResult = Success(ProductCount(count = 3, isExact = true))
     }
     val report = installShop(shopify, monolith, tokens, installedToken, everyScope, CALLBACK_URL)
@@ -64,7 +68,7 @@ class InstallShopTest {
   fun `a clean install persists the granted token and the shop id under the shop's subdomain`() = runBlocking {
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
+      shopIdentityResult = Success(testShopIdentity(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
     }
     installShop(shopify, monolith, InMemoryShopTokenStore(), installedToken, everyScope, CALLBACK_URL)
 
@@ -85,6 +89,31 @@ class InstallShopTest {
     assert(persisted.grantedAccessScopes == granted)
     assert(persisted.missingAccessScopes == listOf(ShopifyAccessScope.entries.first().handle))
   }
+
+  /** The monolith keeps the refresh token and refreshes; the DSS caches the token until shortly before it expires. */
+  @Test
+  fun `an install of an expiring token persists its refresh token and lifetimes, and caches the token with its expiry`() =
+    runBlocking {
+      val tokens = InMemoryShopTokenStore()
+      val monolith = FakeMonolithService()
+      val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
+        shopIdentityResult = Success(testShopIdentity(shopRef = ShopifyShopRef(9988L), domain = ACME_SHOP))
+      }
+      val expiry = ShopifyTokenExpiry(
+        expiresAt = Instant.parse("2026-12-03T13:00:00Z"),
+        expiresInSeconds = 3600,
+        refreshToken = ShopifyRefreshToken("shprt_installed"),
+        refreshTokenExpiresInSeconds = 7776000,
+      )
+
+      installShop(shopify, monolith, tokens, installedToken, everyScope, CALLBACK_URL, tokenExpiry = expiry)
+
+      val persisted = monolith.putStoreApiKeyCalls.single()
+      assert(persisted.refreshToken == "shprt_installed")
+      assert(persisted.expiresIn == 3600L)
+      assert(persisted.refreshTokenExpiresIn == 7776000L)
+      assert(tokens.expiresAt(ACME_SHOP) == expiry.expiresAt)
+    }
 
   /** An empty list, not `null`: a complete grant is news, and `null` would leave the monolith's flag as it is. */
   @Test
@@ -121,6 +150,77 @@ class InstallShopTest {
     installShop(shopify, monolith, InMemoryShopTokenStore(), installedToken, everyScope, CALLBACK_URL)
 
     assert(monolith.putStoreApiKeyCalls.single().shopifyShopRef == null)
+  }
+
+  /** A pending installation is held under the shop's id, which only Shopify's answer gives: without it nothing is sent. */
+  @Test
+  fun `a public app's install whose identity lookup failed is not held, and fails without a status`() = runBlocking {
+    val monolith = FakeMonolithService()
+    val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
+      shopIdentityResult = Failure(ShopifyError.Network("shop identity unreachable"))
+    }
+    val report = installShop(
+      shopify,
+      monolith,
+      InMemoryShopTokenStore(),
+      installedToken,
+      everyScope,
+      CALLBACK_URL,
+      holdAsPendingInstallation = true,
+    )
+
+    assert(report.monolithPersist == MonolithPersistOutcome.Failed(httpStatus = null, detail = null, storeNotFound = false))
+    assert(monolith.putPendingInstallationCalls.isEmpty())
+    assert(monolith.putStoreApiKeyCalls.isEmpty())
+  }
+
+  /**
+   * A held install's token is no store's until a retailer claims it, and the retailer may discard it instead: cached, it
+   * would outlive that discard on this instance. The callback remembered it to build the Shopify service, so it leaves
+   * the cache under that shop too, and under the canonical domain it is never put.
+   */
+  @Test
+  fun `a public app's held install leaves its token in no cache, under either domain`() = runBlocking {
+    val tokens = InMemoryShopTokenStore().apply { remember(ACME_SHOP, installedToken) }
+    val monolith = FakeMonolithService()
+    val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
+      shopIdentityResult = Success(testShopIdentity(shopRef = ShopifyShopRef(9988L), domain = CANONICAL_ACME_SHOP))
+    }
+
+    val report = installShop(
+      shopify,
+      monolith,
+      tokens,
+      installedToken,
+      everyScope,
+      CALLBACK_URL,
+      holdAsPendingInstallation = true,
+    )
+
+    assert(report.monolithPersist == MonolithPersistOutcome.HeldForClaim)
+    assert(monolith.putPendingInstallationCalls.single().apiKey == installedToken.value)
+    assert(tokens.cached(ACME_SHOP) == null)
+    assert(tokens.cached(CANONICAL_ACME_SHOP) == null)
+  }
+
+  /** Nor when the monolith did not hold it: then the token is nobody's at all. */
+  @Test
+  fun `a public app's install the monolith did not hold leaves its token in no cache either`() = runBlocking {
+    val tokens = InMemoryShopTokenStore().apply { remember(ACME_SHOP, installedToken) }
+    val monolith = FakeMonolithService().apply { putPendingInstallationStatus = 500 }
+
+    val report = installShop(
+      FakeShopifyGraphqlService(ACME_SHOP),
+      monolith,
+      tokens,
+      installedToken,
+      everyScope,
+      CALLBACK_URL,
+      holdAsPendingInstallation = true,
+    )
+
+    assert(report.monolithPersist is MonolithPersistOutcome.Failed)
+    assert(tokens.cached(ACME_SHOP) == null)
   }
 
   /** The monolith's own message is the one detail the page may show: it says nothing of the hosts in between. */
@@ -210,7 +310,7 @@ class InstallShopTest {
     val tokens = InMemoryShopTokenStore()
     val monolith = FakeMonolithService()
     val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(ShopIdentityInfo(shopRef = ShopifyShopRef(9988L), domain = canonical))
+      shopIdentityResult = Success(testShopIdentity(shopRef = ShopifyShopRef(9988L), domain = canonical))
     }
 
     val report = installShop(shopify, monolith, tokens, installedToken, everyScope, CALLBACK_URL)

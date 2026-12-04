@@ -4,10 +4,14 @@ import dev.forkhandles.result4k.Success
 import dropnext.dss.domain.ShopDomain
 import dropnext.dss.domain.ShopifyAccessScope
 import dropnext.dss.domain.ShopifyAdminToken
+import dropnext.dss.domain.ShopifyRefreshToken
 import dropnext.dss.lib.shopify.oauth.OAuthResult
+import dropnext.dss.lib.shopify.oauth.RefreshedShopifyToken
 import dropnext.dss.lib.shopify.oauth.ShopifyAccessGrant
 import dropnext.dss.lib.shopify.oauth.ShopifyOAuthService
+import dropnext.dss.lib.shopify.oauth.ShopifyTokenExpiry
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
 
 
 /**
@@ -33,13 +37,37 @@ class FakeShopifyOAuthService : ShopifyOAuthService, RecordingFake {
     return exchangeCodeResult
   }
 
+  /** What a refresh answers: a new pair, `shpat_fake_refreshed` and `shprt_fake_refreshed`, unless a test set a failure. */
+  var refreshAccessTokenResult: OAuthResult<RefreshedShopifyToken> = Success(refreshedToken())
+  val refreshAccessTokenCalls: MutableList<RecordedRefresh> = CopyOnWriteArrayList()
+
+  override suspend fun refreshAccessToken(shop: ShopDomain, refreshToken: ShopifyRefreshToken): OAuthResult<RefreshedShopifyToken> {
+    refreshAccessTokenCalls.add(RecordedRefresh(shop, refreshToken))
+    return refreshAccessTokenResult
+  }
+
   override fun clear() {
     exchangeCodeCalls.clear()
     exchangeCodeResult = Success(completeGrant())
+    refreshAccessTokenCalls.clear()
+    refreshAccessTokenResult = Success(refreshedToken())
   }
 }
 
 data class RecordedCodeExchange(val shop: ShopDomain, val code: String)
+
+data class RecordedRefresh(val shop: ShopDomain, val refreshToken: ShopifyRefreshToken)
+
+private fun refreshedToken(): RefreshedShopifyToken =
+  RefreshedShopifyToken(
+    token = ShopifyAdminToken("shpat_fake_refreshed"),
+    expiry = ShopifyTokenExpiry(
+      expiresAt = Instant.parse("2026-12-03T13:00:00Z"),
+      expiresInSeconds = 3600,
+      refreshToken = ShopifyRefreshToken("shprt_fake_refreshed"),
+      refreshTokenExpiresInSeconds = 7776000,
+    ),
+  )
 
 /** The fake's token with every scope the install asks for, so a callback test sees a complete grant unless it sets another. */
 private fun completeGrant(): ShopifyAccessGrant =

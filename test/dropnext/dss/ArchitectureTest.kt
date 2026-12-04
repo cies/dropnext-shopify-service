@@ -443,8 +443,11 @@ class ArchitectureTest {
 
   private fun shopifyIdValueClassNames(names: List<String>): List<String> = names.filter(shopifyIdName::matches).sorted()
 
-  /** The keys of the contract that are DropNext's ids: the monolith's store, and the trace of a unit of work. */
-  private val dropNextIdKeys = setOf("store_id", "trace_id")
+  /**
+   * The keys of the contract that are DropNext's ids: the monolith's store, the trace of a unit of work, and the row
+   * the monolith records a Shopify privacy request in (its own key, though the name starts with Shopify's).
+   */
+  private val dropNextIdKeys = setOf("store_id", "trace_id", "shopify_privacy_request_id")
 
   /**
    * The property keys and parameter names of an OpenAPI [document] that are a bare `id`/`ids`, or end in `_id`/`_ids`

@@ -2,6 +2,7 @@ package dropnext.dss.testutil.fake
 
 import dropnext.dss.domain.ShopifyAccessScope
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
@@ -61,8 +62,11 @@ class FakeShopifyGraphqlServer : RecordingFake {
   @Volatile
   var oauthStatus: HttpStatusCode = HttpStatusCode.OK
 
-  /** Recorded OAuth token-exchange POSTs (raw JSON bodies). */
+  /** Recorded token endpoint POSTs (raw bodies: JSON for a code exchange, form-encoded for a refresh). */
   val oauthCalls: MutableList<String> = CopyOnWriteArrayList()
+
+  /** The `Content-Type` of each of [oauthCalls], in the same order. */
+  val oauthContentTypes: MutableList<String?> = CopyOnWriteArrayList()
 
   private val server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration> =
     embeddedServer(CIO, port = 0) {
@@ -82,6 +86,7 @@ class FakeShopifyGraphqlServer : RecordingFake {
 
         }
         post("/admin/oauth/access_token") {
+          oauthContentTypes.add(call.request.headers[HttpHeaders.ContentType])
           oauthCalls.add(call.receiveText())
           call.respondText(oauthAccessTokenResponse, ContentType.Application.Json, oauthStatus)
         }
@@ -101,6 +106,7 @@ class FakeShopifyGraphqlServer : RecordingFake {
     calls.clear()
     responses.clear()
     oauthCalls.clear()
+    oauthContentTypes.clear()
     oauthAccessTokenResponse = COMPLETE_GRANT_RESPONSE
     oauthStatus = HttpStatusCode.OK
   }

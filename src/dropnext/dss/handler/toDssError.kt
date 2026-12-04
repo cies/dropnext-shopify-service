@@ -43,12 +43,26 @@ fun ShopifyError.toDssError(): DssError = when (this) {
 /**
  * A merchant's browser reads these. A code Shopify refused is theirs to redo, so the answer says to start the
  * install again; Shopify not answering is upstream, and the page stays as terse as before.
+ * The two refusals of a refresh never come out of a code exchange; they are answered as the refresh route answers them.
  */
 fun OAuthError.toDssError(): DssError = when (this) {
   is OAuthError.CodeRejected ->
     DssError.InvalidRequest("OAuth failed: Shopify refused the authorization code (HTTP $httpStatus); start the install again")
   is OAuthError.Transport -> DssError.UpstreamFailure("OAuth failed: could not exchange authorization code")
+  is OAuthError.RefreshTokenRefused, is OAuthError.RefreshRejected -> toTokenRefreshDssError()
 }
+
+/**
+ * The monolith's token refresh: only Shopify's final refusal of the refresh token is told apart (a `401` with its own
+ * code), as only that clears the store's tokens. Everything else is a `502` the monolith may retry, a refusal of the
+ * app's own credentials included.
+ */
+fun OAuthError.toTokenRefreshDssError(): DssError = when (this) {
+  is OAuthError.RefreshTokenRefused -> DssError.ShopifyRefreshTokenRefused
+  else -> TOKEN_NOT_REFRESHED
+}
+
+private val TOKEN_NOT_REFRESHED = DssError.UpstreamFailure("Shopify did not refresh the token")
 
 /**
  * A token the monolith did not persist is cached here regardless, so the answer has to say that the

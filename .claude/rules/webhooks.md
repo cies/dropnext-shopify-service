@@ -16,7 +16,7 @@ Referenced from `CLAUDE.md` ("Where the subsystems are described").
 2. The raw body is verified against `X-Shopify-Hmac-Sha256` with the app secret
    (`ShopifyHmacVerifierService.verifyWebhook`, constant-time compare); a mismatch is a `401`.
 3. The shop comes from `X-Shopify-Shop-Domain` (or the body; for `app/uninstalled` from the signed body's
-   `myshopify_domain` alone, as the HMAC does not cover the header) and `ShopifyGraphqlServiceFactory.forShop` resolves its
+   `myshopify_domain` alone, and for a compliance topic from its `shop_domain` alone, as the HMAC does not cover the header) and `ShopifyGraphqlServiceFactory.forShop` resolves its
    Admin token. No token (`ShopLookup.Missing`) → answered `200`, with the delivery's summary line at error level, so
    Shopify does not keep retrying a delivery we cannot act on. A token the monolith could not be asked for (`ShopLookup.Unavailable`: the
    cache is empty after a restart and the monolith does not answer) → `502`, because the shop may well have one and a
@@ -50,9 +50,19 @@ Referenced from `CLAUDE.md` ("Where the subsystems are described").
      the header's: a body without one is skipped (`no_shop_domain`). A missing `X-Shopify-Triggered-At` is replaced by
      the receipt time, with a warning. A missing `X-Shopify-Webhook-Id` is sent as `shopify_webhook_ref` `-`, as the
      contract requires a value, with an error line: Shopify always sends one, so a human should look.
+   - `customers/data_request`, `customers/redact`, `shop/redact` (`ShopifyWebhookTopic.Compliance`, subscribed in the
+     app's configuration only, so their `subscriptionTopic` is null and the registration neither registers nor deletes
+     them): `forwardShopifyPrivacyRequestToMonolith` sends `POST /stores/privacy-requests` with Shopify's ids only
+     (`shopifyPrivacyRequestFromWebhook` reads `shop_domain`, `shop_id`, the order list and `data_request.id`, never the
+     customer's e-mail, phone or id). The shop is the signed body's, never `X-Shopify-Shop-Domain`; a header naming
+     another shop is a warn line naming both. No Admin token is looked up. Every compliance delivery is recorded by the
+     monolith or redelivered by Shopify: a body without a usable shop (`error=no_shop_domain`) or without what the
+     contract needs (`error=unreadable_privacy_request`), a delivery without `X-Shopify-Webhook-Id`
+     (`error=no_webhook_ref`, the ref that makes a redelivery idempotent) and any monolith answer but a `200`, a `400`
+     included, are `WebhookMirrorOutcome.PrivacyRequestNotRecorded`: always a `502`, the line an error unless the
+     monolith did not answer or answered a `5xx`.
    - Anything else: logged and acknowledged. That includes `orders/updated`, which the service no longer subscribes to
-     but a shop registered before may still deliver until its subscriptions are registered again, and Shopify's
-     compliance topics, which are not subscribed (see `.claude/rules/oauth-install.md`).
+     but a shop registered before may still deliver until its subscriptions are registered again.
 5. Every workflow answers a `WebhookMirrorOutcome`, and the handler chooses the status from it (`isTransient`): `200`
    when a redelivery could not go better (mirrored, nothing to mirror, no token, a token, a request or a query that is
    refused, a monolith `4xx` other than a refused key, such as a `409` or a `400`, which the line and the body name as

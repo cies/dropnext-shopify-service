@@ -344,10 +344,15 @@ fun ShopifyError.throttledRetryAfter(floor: Double, lastKnownBudget: ShopifyRate
     else -> null
   }
 
-/** The shop's canonical host and numeric id, as Shopify reports them. */
+/**
+ * The shop's canonical host and numeric id, as Shopify reports them, and its name and own country (the ISO 3166-1
+ * alpha-2 code of its address), with which the retailer portal prefills the store form of the public app.
+ */
 data class ShopIdentityInfo(
   val shopRef: ShopifyShopRef?,
   val domain: ShopDomain,
+  val name: String,
+  val countryCode: String?,
 )
 
 /**

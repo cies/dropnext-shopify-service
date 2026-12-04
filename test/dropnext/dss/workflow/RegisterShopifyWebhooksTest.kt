@@ -16,6 +16,7 @@ import dropnext.dss.testutil.helper.capturingLogs
 import dropnext.dss.testutil.helper.failureReason
 import dropnext.dss.testutil.helper.successValue
 import kotlinx.coroutines.runBlocking
+import dropnext.graphql.generated.enums.WebhookSubscriptionTopic
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 
@@ -60,6 +61,23 @@ class RegisterShopifyWebhooksTest {
     val added = report.topics.first().status as WebhookTopicStatus.Added
     assert(added.subscription.id == REGISTERED_SUBSCRIPTION_REF)
     assert(added.subscription.uri == CALLBACK_URL)
+  }
+
+  /**
+   * Shopify's compliance topics are subscribed in the app's configuration: the Admin API has no topic for them, so a
+   * registration can neither register nor delete one, and reports none.
+   */
+  @Test
+  fun `the compliance topics are neither registered nor reported`() = runBlocking {
+    stubExistingSubscriptions(emptyList())
+    stubRegisterOk()
+
+    val report = registerShopifyWebhooks(shopify, CALLBACK_URL)
+
+    val complianceNames = setOf("CUSTOMERS_DATA_REQUEST", "CUSTOMERS_REDACT", "SHOP_REDACT")
+    assert(WebhookSubscriptionTopic.entries.none { it.name in complianceNames })
+    assert(ShopifyWebhookTopic.compliance.all { it.subscriptionTopic == null })
+    assert(report.topics.map { it.topic }.toSet() == ALL_TOPICS)
   }
 
   /**

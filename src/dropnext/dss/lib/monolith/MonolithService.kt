@@ -4,6 +4,9 @@ import dev.forkhandles.result4k.Result
 import dropnext.dss.contract.CreateShopifyOrderRequest
 import dropnext.dss.contract.ShopifyAccessProblemRequest
 import dropnext.dss.contract.ShopifyAccessProblemResponse
+import dropnext.dss.contract.PendingInstallationRequest
+import dropnext.dss.contract.StorePrivacyRequestRequest
+import dropnext.dss.contract.StorePrivacyRequestResponse
 import dropnext.dss.contract.StoreUninstallRequest
 import dropnext.dss.contract.StoreUninstallResponse
 import dropnext.dss.contract.UpdateStoreApiKeyRequest
@@ -12,6 +15,7 @@ import dropnext.dss.domain.ShopifyAdminToken
 import dropnext.dss.domain.ShopifyProductRef
 import dropnext.dss.domain.ShopifyShopRef
 import dropnext.dss.domain.StoreId
+import java.time.Instant
 
 
 /** Outbound calls to the main backend (monolith). Path constants in [OutBoundMonolithPaths]. */
@@ -53,7 +57,28 @@ interface MonolithService {
    * `disconnected: false`.
    */
   suspend fun postStoreUninstall(request: StoreUninstallRequest): MonolithResult<StoreUninstallResponse>
+
+  /**
+   * `POST` to [OutBoundMonolithPaths.storesPrivacyRequests] — Shopify sent a compliance webhook, which the monolith
+   * records before it answers. Idempotent by `shopify_webhook_ref`: a redelivery is a `200` with the first recording's ids.
+   */
+  suspend fun postStorePrivacyRequest(request: StorePrivacyRequestRequest): MonolithResult<StorePrivacyRequestResponse>
+
+  /**
+   * `PUT` to [OutBoundMonolithPaths.pendingInstallations] — the public app's OAuth callback hands over an install that
+   * no store holds yet, which the monolith keeps until a signed-in retailer user claims it. An upsert by the shop's ref.
+   */
+  suspend fun putPendingInstallation(request: PendingInstallationRequest): MonolithResult<PendingInstallation>
+
+  /**
+   * `GET` to [OutBoundMonolithPaths.pendingInstallations] with `?shopify_subdomain=…`, for the embedded page; a
+   * successful `null` means the monolith holds no install of the shop.
+   */
+  suspend fun getPendingInstallation(shopifySubdomain: String): MonolithResult<PendingInstallation?>
 }
+
+/** An install of the public app the monolith holds; [claimed] is whether a retailer was assigned to it. */
+data class PendingInstallation(val claimed: Boolean)
 
 /** What every [MonolithService] call returns. */
 typealias MonolithResult<T> = Result<T, MonolithError>
@@ -96,4 +121,6 @@ data class MonolithStore(
   val storeId: StoreId,
   val shopifyShopRef: ShopifyShopRef,
   val apiKey: ShopifyAdminToken?,
+  /** When [apiKey] expires; null for a non-expiring token, and for none. */
+  val apiKeyExpiresAt: Instant?,
 )

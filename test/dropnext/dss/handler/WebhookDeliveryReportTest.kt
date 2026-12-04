@@ -177,6 +177,24 @@ class WebhookDeliveryReportTest {
         "Webhook done topic=orders/create webhookRef=- outcome=skipped reason=no_shop_domain lagMs=840 tookMs=612 answered=200",
     )
   }
+
+  /**
+   * A privacy request is never acknowledged unrecorded, so it is always transient; only a monolith that did not answer,
+   * or answered a `5xx`, may heal without a human, and every other cause is an error.
+   */
+  @Test
+  fun `a privacy request not recorded is transient, a warning only for a monolith outage`() {
+    val outage = report(WebhookMirrorOutcome.PrivacyRequestNotRecorded("monolith_transport", MonolithError.Transport("down")))
+    val refused = MonolithError.Rejected(400, "no", MonolithErrorBody(message = null, code = null, monolithTraceId = null))
+    val refusal = report(WebhookMirrorOutcome.PrivacyRequestNotRecorded("monolith_400", refused))
+    val noWebhookRef = report(WebhookMirrorOutcome.PrivacyRequestNotRecorded("no_webhook_ref"))
+
+    assert(outage.logLevel == WebhookDeliveryReport.LogLevel.WARN)
+    assert(refusal.logLevel == WebhookDeliveryReport.LogLevel.ERROR)
+    assert(noWebhookRef.logLevel == WebhookDeliveryReport.LogLevel.ERROR)
+    assert(refusal.logLine(502) == "$LINE_START outcome=failed transient=true error=monolith_400 lagMs=840 tookMs=612 answered=502")
+    assert(noWebhookRef.toResponse(null).error == "no_webhook_ref")
+  }
 }
 
 private const val WEBHOOK_REF = "b54557e4-0f2d-4d7c-8c45-8d2a5c4d6f7e"

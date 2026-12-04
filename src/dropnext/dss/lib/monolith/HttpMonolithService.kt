@@ -2,11 +2,16 @@ package dropnext.dss.lib.monolith
 
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
+import dev.forkhandles.result4k.flatMap
 import dropnext.dss.contract.CreateShopifyOrderRequest
 import dropnext.dss.contract.DeleteProductVariantsResponse
 import dropnext.dss.contract.ShopifyAccessProblemRequest
 import dropnext.dss.contract.ShopifyAccessProblemResponse
 import dropnext.dss.contract.StoreResponse
+import dropnext.dss.contract.PendingInstallationRequest
+import dropnext.dss.contract.PendingInstallationResponse
+import dropnext.dss.contract.StorePrivacyRequestRequest
+import dropnext.dss.contract.StorePrivacyRequestResponse
 import dropnext.dss.contract.StoreUninstallRequest
 import dropnext.dss.contract.StoreUninstallResponse
 import dropnext.dss.contract.UpdateStoreApiKeyRequest
@@ -35,6 +40,8 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import java.io.IOException
+import java.time.Instant
+import java.time.format.DateTimeParseException
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 
@@ -103,14 +110,30 @@ class HttpMonolithService(
       }
     }) { response, body ->
       if (response.status == HttpStatusCode.NotFound) Success(null)
-      else response.decodeOk(body, StoreResponse.serializer()) { parsed ->
-        MonolithStore(
-          storeId = StoreId(parsed.storeId),
-          shopifyShopRef = ShopifyShopRef(parsed.shopifyShopRef),
-          apiKey = parsed.apiKey?.let(::ShopifyAdminToken),
-        )
+      else response.decodeOk(body, StoreResponse.serializer()) { it }.flatMap { parsed -> monolithStoreOf(parsed) }
+    }
+
+  /**
+   * An expiry that does not read as a point in time is no answer: cached as a token that never expires, it would be
+   * handed out past its hour.
+   */
+  private fun monolithStoreOf(parsed: StoreResponse): MonolithResult<MonolithStore> {
+    val apiKeyExpiresAt = parsed.apiKeyExpiresAt?.let { raw ->
+      try {
+        Instant.parse(raw)
+      } catch (_: DateTimeParseException) {
+        return Failure(MonolithError.Undecodable(HttpStatusCode.OK.value, "api_key_expires_at is not an ISO 8601 point in time"))
       }
     }
+    return Success(
+      MonolithStore(
+        storeId = StoreId(parsed.storeId),
+        shopifyShopRef = ShopifyShopRef(parsed.shopifyShopRef),
+        apiKey = parsed.apiKey?.let(::ShopifyAdminToken),
+        apiKeyExpiresAt = apiKeyExpiresAt,
+      )
+    )
+  }
 
   override suspend fun upsertProductVariants(request: UpsertProductVariantsRequest): MonolithResult<UpsertedProductVariants> =
     monolithCall({
@@ -160,6 +183,43 @@ class HttpMonolithService(
       }
     }) { response, body ->
       response.decodeOk(body, StoreUninstallResponse.serializer()) { it }
+    }
+
+  override suspend fun putPendingInstallation(request: PendingInstallationRequest): MonolithResult<PendingInstallation> =
+    monolithCall({
+      httpClient.put(url(OutBoundMonolithPaths.pendingInstallations)) {
+        contentType(ContentType.Application.Json)
+        applyDefaults()
+        setBody(MonolithJson.encodeToString(PendingInstallationRequest.serializer(), request))
+      }
+    }) { response, body ->
+      response.decodeOk(body, PendingInstallationResponse.serializer()) { PendingInstallation(claimed = it.claimed) }
+    }
+
+  override suspend fun getPendingInstallation(shopifySubdomain: String): MonolithResult<PendingInstallation?> =
+    monolithCall({
+      httpClient.get(url(OutBoundMonolithPaths.pendingInstallations)) {
+        applyDefaults()
+        parameter("shopify_subdomain", shopifySubdomain)
+      }
+    }) { response, body ->
+      // Only the monolith's own `404` is "none": a router's or a proxy's is no answer.
+      if (response.status == HttpStatusCode.NotFound && rejected(response.status, body).body.isContractEnvelope) {
+        Success(null)
+      } else {
+        response.decodeOk(body, PendingInstallationResponse.serializer()) { PendingInstallation(claimed = it.claimed) }
+      }
+    }
+
+  override suspend fun postStorePrivacyRequest(request: StorePrivacyRequestRequest): MonolithResult<StorePrivacyRequestResponse> =
+    monolithCall({
+      httpClient.post(url(OutBoundMonolithPaths.storesPrivacyRequests)) {
+        contentType(ContentType.Application.Json)
+        applyDefaults()
+        setBody(MonolithJson.encodeToString(StorePrivacyRequestRequest.serializer(), request))
+      }
+    }) { response, body ->
+      response.decodeOk(body, StorePrivacyRequestResponse.serializer()) { it }
     }
 }
 

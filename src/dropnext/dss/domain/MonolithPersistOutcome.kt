@@ -9,6 +9,12 @@ sealed interface MonolithPersistOutcome {
   data class Persisted(val storeId: StoreId) : MonolithPersistOutcome
 
   /**
+   * The public app's install is held by the monolith as a pending installation, which a signed-in retailer user makes
+   * a store, or a reinstall of one: there is no store to name yet.
+   */
+  data object HeldForClaim : MonolithPersistOutcome
+
+  /**
    * [httpStatus] is `null` when the monolith never answered (a transport failure).
    * [detail] is the monolith's own message, and only that: the page shows it to the merchant,
    * while a proxy's page or a transport's host and port stay in the log.

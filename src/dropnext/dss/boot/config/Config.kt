@@ -4,6 +4,7 @@ import dropnext.dss.domain.DssToMonolithApiKey
 import dropnext.dss.domain.LogflareApiKey
 import dropnext.dss.domain.MonolithToDssApiKey
 import dropnext.dss.domain.ShopifyAppSecret
+import dropnext.dss.domain.ShopifyShopLinkKey
 import dropnext.dss.path.Paths
 import java.net.URI
 
@@ -29,6 +30,13 @@ data class Config(
   val mode: DssMode,
   /** What `/health` and the startup log report: the image tag in a container, a marker outside one. */
   val versionTag: String,
+  /**
+   * `SHOPIFY_APP_CUSTOM`: the custom app (staging), installed from the DSS's install link. False is the public app,
+   * installed from its App Store listing, with the embedded page and the pending installation in the monolith.
+   */
+  val appCustom: Boolean,
+  /** Signs the public app's shop link to the retailer portal; null for the custom app, which has none. */
+  val shopLinkKey: ShopifyShopLinkKey?,
 ) {
   /** The origin of [monolithBaseUrl]: the monolith serves its portals on the host of its DSS API. */
   val portalBaseUrl: String
@@ -112,6 +120,18 @@ data class Config(
         error("LOGFLARE_ENDPOINT must be an absolute URL such as https://api.logflare.app, was '$logflareEndpoint'.")
       }
 
+      val appCustom = parseBool(env["SHOPIFY_APP_CUSTOM"])
+      val shopLinkKey = value("SHOPIFY_SHOP_LINK_KEY")
+      if (!appCustom) {
+        // The public app is the default: only `SHOPIFY_APP_CUSTOM=true` does without the key.
+        if (shopLinkKey == null) error("Set env var SHOPIFY_SHOP_LINK_KEY.")
+        if (isPlaceholder(shopLinkKey)) error("SHOPIFY_SHOP_LINK_KEY is placeholder.")
+        // The monolith verifies the links with the same value and refuses a shorter one too.
+        if (shopLinkKey.length < MIN_SHOP_LINK_KEY_LENGTH) {
+          error("SHOPIFY_SHOP_LINK_KEY must be at least $MIN_SHOP_LINK_KEY_LENGTH characters.")
+        }
+      }
+
       return Config(
         appClientId = appClientId,
         appClientSecret = ShopifyAppSecret(appClientSecret),
@@ -130,6 +150,8 @@ data class Config(
         // The Dockerfile bakes it in from the build argument `dnc` passes, so a container reports the tag ECR
         // knows its image by. Nothing sets it for a local run, and the fallback says so.
         versionTag = value("VERSION_TAG") ?: "local-dev",
+        appCustom = appCustom,
+        shopLinkKey = shopLinkKey?.takeUnless { appCustom }?.let(::ShopifyShopLinkKey),
       )
     }
 
@@ -138,6 +160,8 @@ data class Config(
      * endpoint in `build.gradle.kts`, and the bump procedure is in `.claude/rules/graphql.md`.
      */
     const val SHOPIFY_API_VERSION = "2026-04"
+
+    private const val MIN_SHOP_LINK_KEY_LENGTH = 32
 
     /**
      * An empty `PORT=` (a console that defines the variable without a value) would wipe the image's `ENV PORT=9999`,

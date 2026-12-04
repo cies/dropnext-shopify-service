@@ -117,6 +117,9 @@ class HttpShopifyGraphqlService(
       ShopIdentityInfo(
         shopRef = legacyIdFromGid(data.shop.id)?.let(::ShopifyShopRef),
         domain = ShopDomain.parse(data.shop.myshopifyDomain) ?: shop,
+        name = data.shop.name,
+        // A code this build's schema does not know arrives as the enum's catch-all, which names no country.
+        countryCode = data.shop.shopAddress.countryCodeV2?.name?.takeIf { it.length == 2 },
       )
     }
 

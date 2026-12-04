@@ -59,7 +59,7 @@ class ShopifyHmacVerifierServiceTest {
   }
 
   @Test
-  fun `verifyOAuthCallback accepts a correctly-signed query`() {
+  fun `verifySignedQuery accepts a correctly-signed query`() {
     val params = parametersOf(
       "shop" to listOf("acme.myshopify.com"),
       "code" to listOf("abc123"),
@@ -67,11 +67,11 @@ class ShopifyHmacVerifierServiceTest {
     )
     val expectedMessage = "code=abc123&shop=acme.myshopify.com&timestamp=1700000000"
     val hmac = hexHmacSha256(TEST_APP_SECRET, expectedMessage)
-    assert(signatures.verifyOAuthCallback(params, hmac))
+    assert(signatures.verifySignedQuery(params, hmac))
   }
 
   @Test
-  fun `verifyOAuthCallback excludes hmac and signature params from the canonical string`() {
+  fun `verifySignedQuery excludes hmac and signature params from the canonical string`() {
     val params = parametersOf(
       "shop" to listOf("acme.myshopify.com"),
       "code" to listOf("abc"),
@@ -80,7 +80,7 @@ class ShopifyHmacVerifierServiceTest {
     )
     val canonical = "code=abc&shop=acme.myshopify.com"
     val hmac = hexHmacSha256(TEST_APP_SECRET, canonical)
-    assert(signatures.verifyOAuthCallback(params, hmac))
+    assert(signatures.verifySignedQuery(params, hmac))
   }
 
   /**
@@ -88,7 +88,7 @@ class ShopifyHmacVerifierServiceTest {
    * canonical string this test writes out by hand, so only Shopify's own vector proves the canonicalisation is Shopify's.
    */
   @Test
-  fun `verifyOAuthCallback accepts the signed example from Shopify's documentation`() {
+  fun `verifySignedQuery accepts the signed example from Shopify's documentation`() {
     val hmac = "700e2dadb827fcc8609e9d5ce208b2e9cdaab9df07390d2cbca10d7c328fc4bf"
     val params = parametersOf(
       "code" to listOf("0907a61c0c8d55e99db179b68161bc00"),
@@ -97,21 +97,21 @@ class ShopifyHmacVerifierServiceTest {
       "state" to listOf("0.6784241404160823"),
       "timestamp" to listOf("1337178173"),
     )
-    assert(ShopifyHmacVerifierService(ShopifyAppSecret("hush")).verifyOAuthCallback(params, hmac))
+    assert(ShopifyHmacVerifierService(ShopifyAppSecret("hush")).verifySignedQuery(params, hmac))
   }
 
   @Test
-  fun `verifyOAuthCallback rejects a wrong hmac`() {
+  fun `verifySignedQuery rejects a wrong hmac`() {
     val params = parametersOf("shop" to listOf("acme.myshopify.com"))
-    assert(!signatures.verifyOAuthCallback(params, "00".repeat(32)))
+    assert(!signatures.verifySignedQuery(params, "00".repeat(32)))
   }
 
   @Test
-  fun `verifyOAuthCallback hmac matching is case insensitive`() {
+  fun `verifySignedQuery hmac matching is case insensitive`() {
     val params = parametersOf("shop" to listOf("acme.myshopify.com"))
     val canonical = "shop=acme.myshopify.com"
     val lower = hexHmacSha256(TEST_APP_SECRET, canonical)
     val upper = lower.uppercase()
-    assert(signatures.verifyOAuthCallback(params, upper))
+    assert(signatures.verifySignedQuery(params, upper))
   }
 }

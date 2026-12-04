@@ -1,0 +1,31 @@
+# The public DropNext app (production), released by a human with `shopify app deploy`, never by automation.
+# The custom app (staging) is configured by hand in the Partner Dashboard and has no file: see the README.
+# https://shopify.dev/docs/apps/build/cli-for-apps/app-configuration
+
+# The public app's client id, from the Partner Dashboard once the app exists: not a secret, but no value is known yet.
+client_id = "REPLACE_WITH_THE_PUBLIC_APP_CLIENT_ID"
+name = "DropNext"
+# The DSS's embedded page (`Paths.app`): it tells the merchant whether the shop is connected, or starts OAuth.
+application_url = "https://dss.dropnext.com/app"
+embedded = true
+
+[access_scopes]
+# The DSS sends its own scopes (`ShopifyAccessScope`) in the authorize URL. Without this flag Shopify installs the app
+# with the scopes below itself, and the DSS's callback never runs. Listed for the record; keep them equal.
+use_legacy_install_flow = true
+scopes = "read_products,read_orders,write_merchant_managed_fulfillment_orders,write_third_party_fulfillment_orders,write_fulfillments"
+
+[auth]
+redirect_urls = ["https://dss.dropnext.com/oauth/callback"]
+
+[webhooks]
+# Equal to `Config.SHOPIFY_API_VERSION`: bumping one bumps the other.
+api_version = "2026-04"
+
+# The compliance topics can only be declared here. The other topics are registered through the Admin API at install.
+[[webhooks.subscriptions]]
+compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+uri = "https://dss.dropnext.com/webhooks/shopify"
+
+[pos]
+embedded = false

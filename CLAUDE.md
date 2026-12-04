@@ -159,6 +159,7 @@ Each of these loads by itself when you work on the files it covers. Read the one
 | `.claude/rules/tests.md` | The test flavors, the fakes and helpers, the suite's own rules. |
 | `.claude/rules/workflow.md` | The four-phase spec workflow for non-trivial changes. |
 | `docs/FULFILLMENT_VERIFICATION.md` | How the shipment ↔ fulfillment sync was verified, and its known limits. |
+| `docs/PUBLIC_APP_VERIFICATION.md` | What to check by hand before retailers install the public app, and the questions only a real shop answers. |
 
 
 # Internal dependency policy

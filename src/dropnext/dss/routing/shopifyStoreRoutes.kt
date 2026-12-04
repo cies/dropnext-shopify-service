@@ -10,12 +10,14 @@ import io.ktor.server.routing.post
 
 
 /**
- * Both routes drive a monolith lookup and Shopify calls and say whether a shop is installed, and the registration
- * changes the shop's subscriptions: not for anyone who can reach the service.
+ * The status and the registration drive a monolith lookup and Shopify calls and say whether a shop is installed, the
+ * registration changes the shop's subscriptions, and the token refresh hands out a shop's next Admin token: not for
+ * anyone who can reach the service.
  */
 fun Route.shopifyStoreRoutes(handlers: ShopifyStoreHandlers) {
   authenticate(MONOLITH_WEBHOOK_AUTH) {
     get(Paths.storesShopifyStatus) { handlers.handleShopifyStoreStatus(call) }
     post(Paths.storesShopifyWebhooksRegister) { handlers.handleRegisterShopifyWebhooks(call) }
+    post(Paths.storesShopifyTokenRefresh) { handlers.handleShopifyTokenRefresh(call) }
   }
 }

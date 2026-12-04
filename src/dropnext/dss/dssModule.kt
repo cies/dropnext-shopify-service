@@ -13,6 +13,7 @@ import dropnext.dss.lib.ktor.installStatusPages
 import dropnext.dss.path.Paths
 import dropnext.dss.routing.diagnosticsRoutes
 import dropnext.dss.routing.monolithWebhookRoutes
+import dropnext.dss.routing.embeddedAppRoutes
 import dropnext.dss.routing.oauthRoutes
 import dropnext.dss.routing.shopifyWebhookRoutes
 import dropnext.dss.routing.shopifyStoreRoutes
@@ -38,7 +39,7 @@ fun Application.dssModule(deps: DssDependencies, warmUp: WarmUp) {
   installCallId()
   installCallLogging(enabled = deps.config.mode == DssMode.DEV)
   installRequestBodyLimit()
-  installStatusPages(plainTextErrorPaths = setOf(Paths.install, deps.config.oauthRedirectPath))
+  installStatusPages(plainTextErrorPaths = setOf(Paths.install, deps.config.oauthRedirectPath, Paths.app))
   installJsonContentNegotiation()
   installRequestValidation()
   installMonolithWebhookAuth(deps.config.monolithToDssApiKey)
@@ -50,6 +51,7 @@ fun Application.dssModule(deps: DssDependencies, warmUp: WarmUp) {
       handlers = deps.oauthHandlers,
       oauthCallbackPath = deps.config.oauthRedirectPath,
     )
+    embeddedAppRoutes(handlers = deps.embeddedAppHandlers)
     shopifyWebhookRoutes(handlers = deps.shopifyWebhookHandlers)
     monolithWebhookRoutes(handlers = deps.monolithWebhookHandlers)
   }

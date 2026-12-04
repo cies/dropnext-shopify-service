@@ -1,5 +1,6 @@
 package dropnext.dss.testutil.fake
 
+import dropnext.dss.testutil.fixture.testShopIdentity
 import dev.forkhandles.result4k.Failure
 import dev.forkhandles.result4k.Success
 import dropnext.dss.domain.ProductCount
@@ -44,8 +45,9 @@ class FakeShopifyGraphqlService(
   // ---------- stubbable results + recordings (only what tests use today) ----------
 
   var shopIdentityResult: ShopifyResult<ShopIdentityInfo> =
-    Success(ShopIdentityInfo(shopRef = ShopifyShopRef(0L), domain = shop))
+    Success(testShopIdentity(shopRef = ShopifyShopRef(0L), domain = shop))
   val shopIdentityCalls: MutableList<ShopDomain> = mutableListOf()
+  val productCountCalls: MutableList<ShopDomain> = mutableListOf()
 
   var productCountResult: ShopifyResult<ProductCount> = Success(ProductCount(count = 0, isExact = true))
 
@@ -139,7 +141,10 @@ class FakeShopifyGraphqlService(
     return shopIdentityResult
   }
 
-  override suspend fun productCount(): ShopifyResult<ProductCount> = productCountResult
+  override suspend fun productCount(): ShopifyResult<ProductCount> {
+    productCountCalls.add(shop)
+    return productCountResult
+  }
 
   override suspend fun accessScopeHandles(): ShopifyResult<List<String>> {
     accessScopeHandlesCalls.add(shop)
@@ -271,6 +276,7 @@ class FakeShopifyGraphqlService(
     createFulfillmentEventCalls.clear()
     webhookSubscriptionsCalls.clear()
     registerWebhookCalls.clear()
+    productCountCalls.clear()
     updateWebhookSubscriptionCalls.clear()
     deleteWebhookSubscriptionCalls.clear()
   }

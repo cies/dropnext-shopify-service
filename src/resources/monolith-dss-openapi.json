@@ -127,6 +127,136 @@
         "deprecated": false
       }
     },
+    "/api/shopify-service/v1/pending-installations": {
+      "get": {
+        "summary": "Look up the install of the public Shopify app that a shop holds",
+        "description": "Asked by the DSS's embedded page (`/app`) on every load, before `GET /stores`: a pending installation (`200`,\nwith whether a retailer was assigned to it) means the shop waits for a retailer to claim it, also when it is a\nstore already (a reinstall), as the row is deleted once a store takes the install over. The page then links to\nthe store form with a fresh shop link. `404` means there is none, so the page goes on to `GET /stores`.\nNever answers a token.",
+        "tags": [
+          "/api/shopify-service/v1"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "shopify_subdomain",
+            "required": true,
+            "description": "The Shopify subdomain of the shop (e.g. \"acme-apparel\")"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "example": {
+                  "shopify_shop_domain": "acme-apparel.myshopify.com",
+                  "claimed": false
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PendingInstallationResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No install of the shop is pending.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "No install of the shop is pending.",
+                  "code": "NotFound",
+                  "trace_id": "1a2b3c4d"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "getApiShopify_serviceV1Pending_installations",
+        "deprecated": false
+      },
+      "put": {
+        "summary": "Hold an install of the public Shopify app until a retailer claims it",
+        "description": "Sent by the DSS's OAuth callback for the public app (`SHOPIFY_APP_CUSTOM` not `true`), instead of\n`PUT /stores/api-key`, after the code exchange and the shop's identity, and before it redirects the browser to\nthe app in the shop's admin, whose embedded page links on to the store form: the install has to be here before\nthe browser is.\n\nAn upsert by `shopify_shop_ref`: a second install of the same shop replaces the token and the shop's details,\nand keeps the retailer it was assigned to. It is written for every shop, also one that is a store already: whether\nit is a reinstall, a new store or a shop of another retailer is decided when a signed-in retailer user claims it.\nAn install nobody claims is deleted 90 days after it was stored, when its refresh token is dead.\n\n`shop_country_code` prefills the store's shipping regions; one the monolith does not know is stored as null.\nAn expiring offline token comes with `refresh_token`, `expires_in` and `refresh_token_expires_in` (seconds, as\nShopify answered them), all three or none.\nAnswered `200`; the DSS treats anything else as a failed install.",
+        "tags": [
+          "/api/shopify-service/v1"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "shopify_shop_domain": "acme-apparel.myshopify.com",
+                "shopify_shop_ref": 1234567890,
+                "shop_name": "Acme Apparel",
+                "shop_country_code": "US",
+                "api_key": "shpat_...",
+                "refresh_token": "shprt_...",
+                "expires_in": 3600,
+                "refresh_token_expires_in": 7776000,
+                "granted_access_scopes": [
+                  "read_orders",
+                  "read_products",
+                  "write_merchant_managed_fulfillment_orders"
+                ],
+                "missing_access_scopes": []
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PendingInstallationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "example": {
+                  "shopify_shop_domain": "acme-apparel.myshopify.com",
+                  "claimed": false
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PendingInstallationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`shopify_shop_domain` is not `<subdomain>.myshopify.com` with a subdomain of `[a-z0-9][a-z0-9-]{0,62}`, `api_key` or `shop_name` is blank, or an expiring token's three fields do not come together.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "`shopify_shop_domain` is not `<subdomain>.myshopify.com` with a subdomain of `[a-z0-9][a-z0-9-]{0,62}`, `api_key` or `shop_name` is blank, or an expiring token's three fields do not come together.",
+                  "code": "BadRequest",
+                  "trace_id": "1a2b3c4d"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "putApiShopify_serviceV1Pending_installations",
+        "deprecated": false
+      }
+    },
     "/api/shopify-service/v1/product-variants": {
       "delete": {
         "summary": "Delete the variants of a product",
@@ -381,7 +511,7 @@
     "/api/shopify-service/v1/stores": {
       "get": {
         "summary": "Look up a store by Shopify subdomain",
-        "description": "Look up a store known to the monolith by its Shopify subdomain\n(e.g. `shopify_subdomain=acme-apparel`).",
+        "description": "Look up a store known to the monolith by its Shopify subdomain\n(e.g. `shopify_subdomain=acme-apparel`).\n\n`api_key_expires_at` is when the `api_key` expires (ISO 8601), or null for a token that does not expire.\nThe monolith refreshes an expiring token with less than 15 minutes left before it is answered,\none refresh of a store at a time, so the token answered is fresh unless the refresh did not happen.\nThen the stored token is answered while it is still valid, and once it has expired the answer is `503`, to be\nasked again: a refresh that failed (not asked again for 60 seconds after a failure),\nor another refresh of the store that took longer than the 3 seconds a lookup waits for it.\nA token Shopify refused to refresh is gone: `api_key` is null, and the store needs reconnecting.",
         "tags": [
           "/api/shopify-service/v1"
         ],
@@ -404,7 +534,8 @@
                 "example": {
                   "store_id": 1,
                   "shopify_shop_ref": 1234567890,
-                  "api_key": "shpat_..."
+                  "api_key": "shpat_...",
+                  "api_key_expires_at": "2026-12-03T13:00:00Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/StoreResponse"
@@ -426,6 +557,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The store's Shopify access token expired and could not be refreshed yet; try again.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "The store's Shopify access token expired and could not be refreshed yet; try again.",
+                  "code": "InternalError",
+                  "trace_id": "1a2b3c4d"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -440,7 +586,7 @@
     "/api/shopify-service/v1/stores/api-key": {
       "put": {
         "summary": "Set the Shopify access token for a store",
-        "description": "Called by the DSS after a successful app install to persist the store's\n`shopify_shop_ref` and Shopify access token `api_key`. If the store already has a\n`shopify_shop_ref` that differs from the request, the update is rejected to protect against\noverwriting another shop's token via a subdomain collision. A null `shopify_shop_ref` (the DSS\ncould not learn it from Shopify) keeps the stored id and only replaces the token; a store that\nhas no id yet is then answered as not found, because a token cannot be stored without one.\n\nAn install sends `granted_access_scopes` and `missing_access_scopes` too: the grant it got against the scopes it\nasked for. The monolith records it as the store's Shopify status, which clears the store's \"reconnect needed\"\nflag when nothing is missing (and queues the shipment syncs refused meanwhile again), or sets it, and notifies\nthe retailer's users, when something is. Without both lists the status is left as it is.\n\nAn install that follows an uninstall also sends again what the monolith held back meanwhile: the shipment\nsyncs through the status above, and the newest tracking update of each shipment that arrived since the uninstall.",
+        "description": "Called by the DSS after a successful app install to persist the store's\n`shopify_shop_ref` and Shopify access token `api_key`. If the store already has a\n`shopify_shop_ref` that differs from the request, the update is rejected to protect against\noverwriting another shop's token via a subdomain collision. A null `shopify_shop_ref` (the DSS\ncould not learn it from Shopify) keeps the stored id and only replaces the token; a store that\nhas no id yet is then answered as not found, because a token cannot be stored without one.\n\nAn install sends `granted_access_scopes` and `missing_access_scopes` too: the grant it got against the scopes it\nasked for. The monolith records it as the store's Shopify status, which clears the store's \"reconnect needed\"\nflag when nothing is missing (and queues the shipment syncs refused meanwhile again), or sets it, and notifies\nthe retailer's users, when something is. Without both lists the status is left as it is.\n\nAn install that follows an uninstall also sends again what the monolith held back meanwhile: the shipment\nsyncs through the status above, and the newest tracking update of each shipment that arrived since the uninstall.\n\nAn expiring offline token comes with `refresh_token`, `expires_in` and `refresh_token_expires_in` (seconds, as\nShopify answered them), all three or none: the monolith counts the expiries from the request and refreshes the\ntoken from then on. A token without them does not expire, and replaces an expiring one with its refresh token.",
         "tags": [
           "/api/shopify-service/v1"
         ],
@@ -457,7 +603,10 @@
                   "read_products",
                   "write_merchant_managed_fulfillment_orders"
                 ],
-                "missing_access_scopes": []
+                "missing_access_scopes": [],
+                "refresh_token": "shprt_...",
+                "expires_in": 3600,
+                "refresh_token_expires_in": 7776000
               },
               "schema": {
                 "$ref": "#/components/schemas/UpdateStoreApiKeyRequest"
@@ -476,6 +625,21 @@
                 },
                 "schema": {
                   "$ref": "#/components/schemas/UpdateStoreApiKeyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "refresh_token, expires_in and refresh_token_expires_in come together, the lifetimes as positive seconds.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "refresh_token, expires_in and refresh_token_expires_in come together, the lifetimes as positive seconds.",
+                  "code": "BadRequest",
+                  "trace_id": "1a2b3c4d"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -502,6 +666,73 @@
           }
         ],
         "operationId": "putApiShopify_serviceV1StoresApi_key",
+        "deprecated": false
+      }
+    },
+    "/api/shopify-service/v1/stores/privacy-requests": {
+      "post": {
+        "summary": "Record a privacy request Shopify sent for a shop",
+        "description": "Sent by the DSS for Shopify's compliance webhooks (`customers/data_request`, `customers/redact`, `shop/redact`),\nonce the delivery verified. The shop is the signed body's (`shop_domain`, `shop_id`), never a header's. The\norders identify what a request is about: the customer's e-mail, phone and Shopify id are not sent.\n\nThe monolith records the request and acts on its arrival in one transaction, and answers `200` only once that\ncommitted: a `customers_redact` naming orders of the store schedules their removal, a `shop_redact` schedules the\nstore's removal of its buyers' data unless it has one or is connected again, a `customers_data_request` waits for\nan admin. A request with nothing of ours in it (an unknown shop, no orders of the store) is completed at once.\nThe store is the one holding `shopify_shop_ref`, else the one of the domain's subdomain unless it holds another\nshop; `store_id` is null when no store is the shop.\n\n`shopify_webhook_ref` (`X-Shopify-Webhook-Id`) makes a redelivery idempotent: it records nothing and is answered\nwith the first recording's ids. Any failure is a `5xx`, so the DSS does not acknowledge the delivery and Shopify\ndelivers it again.",
+        "tags": [
+          "/api/shopify-service/v1"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "topic": "customers_redact",
+                "shopify_shop_domain": "acme-apparel.myshopify.com",
+                "shopify_shop_ref": 548380009,
+                "shopify_webhook_ref": "0a3c5a1e-2d7b-4c4e-9a51-6f4d2c1b8e90",
+                "shopify_order_refs": [
+                  450789469
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/StorePrivacyRequestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "example": {
+                  "shopify_privacy_request_id": 1,
+                  "store_id": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/StorePrivacyRequestResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is incomplete for its topic: `shopify_data_request_ref` is missing for a data request or present for another topic, `shop_redact` names orders, `shopify_webhook_ref` is blank, or `shopify_shop_domain` is not `<subdomain>.myshopify.com` with a subdomain of `[a-z0-9][a-z0-9-]{0,62}`.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "The body is incomplete for its topic: `shopify_data_request_ref` is missing for a data request or present for another topic, `shop_redact` names orders, `shopify_webhook_ref` is blank, or `shopify_shop_domain` is not `<subdomain>.myshopify.com` with a subdomain of `[a-z0-9][a-z0-9-]{0,62}`.",
+                  "code": "BadRequest",
+                  "trace_id": "1a2b3c4d"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "postApiShopify_serviceV1StoresPrivacy_requests",
         "deprecated": false
       }
     },
@@ -1149,6 +1380,7 @@
                   "shopify_subdomain": "acme-apparel",
                   "shop_domain": "acme-apparel.myshopify.com",
                   "has_token_mapped_for_shop": true,
+                  "token_expires_at": "2026-12-03T13:00:00Z",
                   "access_scopes": {
                     "status": "missing",
                     "granted": [
@@ -1390,6 +1622,91 @@
         "deprecated": false
       }
     },
+    "shopify-token-refresh": {
+      "post": {
+        "summary": "Refresh the shop's expiring Shopify token",
+        "description": "Sent when an expiring offline token the monolith holds for a store is due: by its job, ahead of the expiry,\nand by `GET /stores` for a token already inside the refresh margin (so this call can arrive while the DSS\nwaits for that lookup). The monolith holds the store's row lock across the call, so one shop is never\nrefreshed twice at once. The DSS posts the refresh token to Shopify's token endpoint with the app's client id\nand secret, which only the DSS holds, and answers what Shopify granted: a new access token and a new refresh\ntoken, with Shopify's lifetimes in seconds. It keeps neither token, and logs neither.\n\nOnly the `401` with the code `shopify_refresh_token_refused` is final: Shopify refused the\nrefresh token for good (expired, used or revoked), and the store has to be reconnected. Every other failure\nleaves the stored tokens alone, a refusal of the app's own credentials included.\n\n**Authentication.** DropNext sends this request with `Authorization: Bearer <token>`, where the token is the value of `MONOLITH_TO_DSS_API_KEY`: a secret of its own, not the key the DSS presents when it calls the monolith. The DSS verifies it and answers `401` when it does not match.\n\nThis is sent to `<DSS_BASE_URL>/stores/shopify-token/refresh`",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "shopify_subdomain": "acme-apparel",
+                "refresh_token": "shprt_..."
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ShopifyTokenRefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "example": {
+                  "api_key": "shpat_...",
+                  "expires_in": 3600,
+                  "refresh_token": "shprt_...",
+                  "refresh_token_expires_in": 7776000
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ShopifyTokenRefreshResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The subdomain is not a Shopify subdomain, or the refresh token is blank.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "The subdomain is not a Shopify subdomain, or the refresh token is blank.",
+                  "code": "BadRequest",
+                  "trace_id": "1a2b3c4d"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Shopify refused the refresh token for good; `code` is `shopify_refresh_token_refused`. The DSS's bearer check answers a bare `401` instead.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Shopify refused the refresh token for good (expired, used or revoked): the app has to be installed again.",
+                  "code": "shopify_refresh_token_refused",
+                  "trace_id": "1a2b3c4d"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ShopifyConnectionError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Shopify did not grant the refresh, for any reason but a final refusal of the refresh token (a refusal of the app's credentials, a `5xx`, throttling, a timeout, an answer without the new pair). Worth another try.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Shopify did not grant the refresh, for any reason but a final refusal of the refresh token (a refusal of the app's credentials, a `5xx`, throttling, a timeout, an answer without the new pair). Worth another try.",
+                  "code": "InternalError",
+                  "trace_id": "1a2b3c4d"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
+    },
     "tracking-update": {
       "post": {
         "summary": "Push a tracking status update to Shopify",
@@ -1515,7 +1832,8 @@
         "required": [
           "store_id",
           "shopify_shop_ref",
-          "api_key"
+          "api_key",
+          "api_key_expires_at"
         ],
         "properties": {
           "store_id": {
@@ -1527,6 +1845,12 @@
             "format": "int64"
           },
           "api_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "api_key_expires_at": {
             "type": [
               "string",
               "null"
@@ -1607,6 +1931,26 @@
             "items": {
               "type": "string"
             }
+          },
+          "refresh_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_in": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "refresh_token_expires_in": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         }
       },
@@ -1711,6 +2055,152 @@
           },
           "shopify_webhook_ref": {
             "type": "string"
+          }
+        }
+      },
+      "StorePrivacyRequestResponse": {
+        "type": "object",
+        "required": [
+          "shopify_privacy_request_id",
+          "store_id"
+        ],
+        "properties": {
+          "shopify_privacy_request_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "store_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "ShopifyPrivacyRequestTopic": {
+        "type": "string",
+        "enum": [
+          "customers_data_request",
+          "customers_redact",
+          "shop_redact"
+        ]
+      },
+      "StorePrivacyRequestRequest": {
+        "type": "object",
+        "required": [
+          "topic",
+          "shopify_shop_domain",
+          "shopify_shop_ref",
+          "shopify_webhook_ref",
+          "shopify_order_refs"
+        ],
+        "properties": {
+          "topic": {
+            "$ref": "#/components/schemas/ShopifyPrivacyRequestTopic"
+          },
+          "shopify_shop_domain": {
+            "type": "string"
+          },
+          "shopify_shop_ref": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shopify_webhook_ref": {
+            "type": "string"
+          },
+          "shopify_order_refs": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "shopify_data_request_ref": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "PendingInstallationResponse": {
+        "type": "object",
+        "required": [
+          "shopify_shop_domain",
+          "claimed"
+        ],
+        "properties": {
+          "shopify_shop_domain": {
+            "type": "string"
+          },
+          "claimed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PendingInstallationRequest": {
+        "type": "object",
+        "required": [
+          "shopify_shop_domain",
+          "shopify_shop_ref",
+          "shop_name",
+          "api_key",
+          "granted_access_scopes",
+          "missing_access_scopes"
+        ],
+        "properties": {
+          "shopify_shop_domain": {
+            "type": "string"
+          },
+          "shopify_shop_ref": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shop_name": {
+            "type": "string"
+          },
+          "shop_country_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "api_key": {
+            "type": "string"
+          },
+          "refresh_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_in": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "refresh_token_expires_in": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "granted_access_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missing_access_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -2586,6 +3076,12 @@
           "has_token_mapped_for_shop": {
             "type": "boolean"
           },
+          "token_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "access_scopes": {
             "$ref": "#/components/schemas/ShopifyAccessScopesStatus"
           },
@@ -2722,6 +3218,46 @@
         ],
         "properties": {
           "shopify_subdomain": {
+            "type": "string"
+          }
+        }
+      },
+      "ShopifyTokenRefreshResponse": {
+        "type": "object",
+        "required": [
+          "api_key",
+          "expires_in",
+          "refresh_token",
+          "refresh_token_expires_in"
+        ],
+        "properties": {
+          "api_key": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refresh_token": {
+            "type": "string"
+          },
+          "refresh_token_expires_in": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ShopifyTokenRefreshRequest": {
+        "type": "object",
+        "required": [
+          "shopify_subdomain",
+          "refresh_token"
+        ],
+        "properties": {
+          "shopify_subdomain": {
+            "type": "string"
+          },
+          "refresh_token": {
             "type": "string"
           }
         }

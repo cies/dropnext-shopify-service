@@ -5,6 +5,10 @@ import dropnext.dss.domain.ShopifyAdminToken
 import dropnext.dss.testutil.fixture.ACME_SHOP
 import dropnext.dss.testutil.fixture.OTHER_SHOP
 import dropnext.dss.testutil.helper.awaitUntil
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -27,7 +31,7 @@ class InMemoryShopTokenStoreTest {
   @Test
   fun `a miss asks the fallback once and remembers its answer`() = runBlocking {
     var fallbackCalls = 0
-    val store = InMemoryShopTokenStore { fallbackCalls++; ShopLookup.Found(ShopifyAdminToken("shpat_from_monolith")) }
+    val store = InMemoryShopTokenStore { fallbackCalls++; ShopLookup.Found(ShopToken(ShopifyAdminToken("shpat_from_monolith"), expiresAt = null)) }
     assert(store.resolve(ACME_SHOP) == ShopLookup.Found(ShopifyAdminToken("shpat_from_monolith")))
     assert(store.resolve(ACME_SHOP) == ShopLookup.Found(ShopifyAdminToken("shpat_from_monolith")))
     assert(fallbackCalls == 1)
@@ -59,7 +63,7 @@ class InMemoryShopTokenStoreTest {
     val store = InMemoryShopTokenStore {
       fallbackCalls.incrementAndGet()
       answer.await()
-      ShopLookup.Found(ShopifyAdminToken("shpat_once"))
+      ShopLookup.Found(ShopToken(ShopifyAdminToken("shpat_once"), expiresAt = null))
     }
 
     val lookups = List(10) { async { store.resolve(ACME_SHOP) } }
@@ -78,7 +82,7 @@ class InMemoryShopTokenStoreTest {
     val store = InMemoryShopTokenStore {
       started.complete(Unit)
       answer.await()
-      ShopLookup.Found(ShopifyAdminToken("shpat_once"))
+      ShopLookup.Found(ShopToken(ShopifyAdminToken("shpat_once"), expiresAt = null))
     }
 
     val first = async { store.resolve(ACME_SHOP) }
@@ -105,7 +109,7 @@ class InMemoryShopTokenStoreTest {
     var fallbackCalls = 0
     val store = InMemoryShopTokenStore(mapOf(ACME_SHOP to ShopifyAdminToken("shpat_stale"))) {
       fallbackCalls++
-      ShopLookup.Found(ShopifyAdminToken("shpat_fresh"))
+      ShopLookup.Found(ShopToken(ShopifyAdminToken("shpat_fresh"), expiresAt = null))
     }
 
     store.forget(ACME_SHOP, ShopifyAdminToken("shpat_stale"))
@@ -145,7 +149,7 @@ class InMemoryShopTokenStoreTest {
     lateinit var store: InMemoryShopTokenStore
     store = InMemoryShopTokenStore {
       store.remember(ACME_SHOP, ShopifyAdminToken("shpat_from_reinstall"))
-      ShopLookup.Found(ShopifyAdminToken("shpat_from_monolith"))
+      ShopLookup.Found(ShopToken(ShopifyAdminToken("shpat_from_monolith"), expiresAt = null))
     }
 
     assert(store.resolve(ACME_SHOP) == ShopLookup.Found(ShopifyAdminToken("shpat_from_reinstall")))
@@ -156,5 +160,101 @@ class InMemoryShopTokenStoreTest {
   fun `a token never prints itself`() {
     assert(ShopifyAdminToken("shpat_secret").toString() == "***")
     assert("shpat_secret" !in "token=${ShopifyAdminToken("shpat_secret")}")
+  }
+
+  // ---------- expiring tokens ----------
+
+  private val now = Instant.parse("2026-12-03T12:00:00Z")
+  private val clock = Clock.fixed(now, ZoneOffset.UTC)
+
+  @Test
+  fun `a token with more than the margin left is handed out without asking the fallback`() = runBlocking {
+    var fallbackCalls = 0
+    val store = InMemoryShopTokenStore(clock = clock) { fallbackCalls++; ShopLookup.Missing }
+    store.remember(ACME_SHOP, ShopifyAdminToken("shpat_fresh"), now.plus(Duration.ofMinutes(16)))
+
+    assert(store.resolve(ACME_SHOP) == ShopLookup.Found(ShopifyAdminToken("shpat_fresh")))
+    assert(fallbackCalls == 0)
+  }
+
+  /** The monolith refreshes a token inside the margin before it answers it; this service never refreshes. */
+  @Test
+  fun `a token inside the margin is a miss, asked of the fallback, whose answer replaces it`() = runBlocking {
+    val refreshedExpiry = now.plus(Duration.ofHours(1))
+    var fallbackCalls = 0
+    val store = InMemoryShopTokenStore(clock = clock) {
+      fallbackCalls++
+      ShopLookup.Found(ShopToken(ShopifyAdminToken("shpat_refreshed"), refreshedExpiry))
+    }
+    store.remember(ACME_SHOP, ShopifyAdminToken("shpat_expiring"), now.plus(Duration.ofMinutes(14)))
+
+    assert(store.resolve(ACME_SHOP) == ShopLookup.Found(ShopifyAdminToken("shpat_refreshed")))
+    assert(store.resolve(ACME_SHOP) == ShopLookup.Found(ShopifyAdminToken("shpat_refreshed")))
+    assert(fallbackCalls == 1)
+    assert(store.expiresAt(ACME_SHOP) == refreshedExpiry)
+  }
+
+  @Test
+  fun `a token without an expiry is kept`() = runBlocking {
+    var fallbackCalls = 0
+    val store = InMemoryShopTokenStore(clock = clock) { fallbackCalls++; ShopLookup.Missing }
+    store.remember(ACME_SHOP, ShopifyAdminToken("shpat_forever"))
+
+    assert(store.resolve(ACME_SHOP) == ShopLookup.Found(ShopifyAdminToken("shpat_forever")))
+    assert(fallbackCalls == 0)
+    assert(store.expiresAt(ACME_SHOP) == null)
+  }
+
+  /** The monolith answered `503` (a refresh it could not make on an expired token): the old token is not handed out. */
+  @Test
+  fun `a token inside the margin is not handed out when the fallback cannot be asked`() = runBlocking {
+    val store = InMemoryShopTokenStore(clock = clock) { ShopLookup.Unavailable }
+    store.remember(ACME_SHOP, ShopifyAdminToken("shpat_expiring"), now.plus(Duration.ofMinutes(5)))
+
+    assert(store.resolve(ACME_SHOP) == ShopLookup.Unavailable)
+  }
+
+  /** Shopify refused the refresh token for good, and the monolith cleared the token: nothing is left to use. */
+  @Test
+  fun `a token inside the margin is dropped when the fallback holds none`() = runBlocking {
+    val store = InMemoryShopTokenStore(clock = clock) { ShopLookup.Missing }
+    store.remember(ACME_SHOP, ShopifyAdminToken("shpat_expiring"), now.plus(Duration.ofMinutes(5)))
+
+    assert(store.resolve(ACME_SHOP) == ShopLookup.Missing)
+    assert(store.cached(ACME_SHOP) == null)
+  }
+
+  /** An inline refresh that failed while the token still has minutes left: the monolith answers it, and this call uses it. */
+  @Test
+  fun `a token inside the margin that the fallback answers is handed out for the call`() = runBlocking {
+    val stillValid = now.plus(Duration.ofMinutes(5))
+    var fallbackCalls = 0
+    val store = InMemoryShopTokenStore(clock = clock) {
+      fallbackCalls++
+      ShopLookup.Found(ShopToken(ShopifyAdminToken("shpat_expiring"), stillValid))
+    }
+
+    assert(store.resolve(ACME_SHOP) == ShopLookup.Found(ShopifyAdminToken("shpat_expiring")))
+    assert(store.resolve(ACME_SHOP) == ShopLookup.Found(ShopifyAdminToken("shpat_expiring")))
+    // Asked again each time: the monolith's job may have refreshed it meanwhile.
+    assert(fallbackCalls == 2)
+  }
+
+  /**
+   * The monolith promises never to answer an expired token: Shopify would refuse it as if it were revoked, and a webhook
+   * would be acknowledged and lost. One it answers all the same (a bug, or skew between the clocks) is no answer.
+   */
+  @Test
+  fun `a token the fallback answers already expired is not handed out, nor cached, and is asked for again`() = runBlocking {
+    var fallbackCalls = 0
+    val store = InMemoryShopTokenStore(clock = clock) {
+      fallbackCalls++
+      ShopLookup.Found(ShopToken(ShopifyAdminToken("shpat_expired"), now))
+    }
+
+    assert(store.resolve(ACME_SHOP) == ShopLookup.Unavailable)
+    assert(store.cached(ACME_SHOP) == null)
+    assert(store.resolve(ACME_SHOP) == ShopLookup.Unavailable)
+    assert(fallbackCalls == 2)
   }
 }

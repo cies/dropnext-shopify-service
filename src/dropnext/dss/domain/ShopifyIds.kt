@@ -35,6 +35,12 @@ value class ShopifyFulfillmentEventRef(val value: Long) {
   override fun toString() = value.toString()
 }
 
+/** Shopify's id of a customer's data request: the `data_request.id` of a `customers/data_request`. */
+@JvmInline
+value class ShopifyDataRequestRef(val value: Long) {
+  override fun toString() = value.toString()
+}
+
 /** One delivery of a Shopify webhook (its `X-Shopify-Webhook-Id`), the same for each redelivery of it. */
 @JvmInline
 value class ShopifyWebhookRef(val value: String) {

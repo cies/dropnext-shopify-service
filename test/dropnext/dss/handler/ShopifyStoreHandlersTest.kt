@@ -33,6 +33,7 @@ import dropnext.dss.testutil.helper.capturingLogs
 import dropnext.dss.testutil.helper.errorMessage
 import dropnext.dss.testutil.helper.postJson
 import dropnext.dss.testutil.helper.withDssApp
+import io.ktor.client.statement.bodyAsText
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -44,6 +45,19 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlinx.serialization.json.JsonObject
+import dropnext.dss.contract.ShopifyTokenRefreshRequest
+import dropnext.dss.contract.ShopifyTokenRefreshResponse
+import dropnext.dss.domain.ShopifyAppSecret
+import dropnext.dss.domain.ShopifyRefreshToken
+import dropnext.dss.lib.ktor.SHOPIFY_REFRESH_TOKEN_REFUSED_CODE
+import dropnext.dss.lib.shopify.oauth.HttpShopifyOAuthService
+import dropnext.dss.lib.shopify.oauth.OAuthError
+import dropnext.dss.lib.shopify.oauth.ShopifyOAuthService
+import dropnext.dss.testutil.fake.FakeShopifyOAuthService
+import dropnext.dss.testutil.fake.RecordedRefresh
+import dropnext.dss.testutil.fixture.TEST_APP_SECRET
+import dropnext.dss.testutil.helper.withFakeShopifyServer
+import io.ktor.http.HttpHeaders
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 
@@ -123,6 +137,25 @@ class ShopifyStoreHandlersTest {
       assert("has_token_mapped_for_shop" in json)
       // The status reports that a token exists; it never reports the token.
       assert(TEST_ADMIN_TOKEN.value !in json.toString())
+    }
+  }
+
+  @Test
+  fun `store status reports when the resolved token expires, and never the token`() {
+    val expiresAt = Instant.parse("2099-12-03T13:00:00Z")
+    val tokens = InMemoryShopTokenStore().apply { remember(ACME_SHOP, TEST_ADMIN_TOKEN, expiresAt) }
+    withDssApp(deps(tokens = tokens), authenticateAsMonolith = true) { client ->
+      val r = client.getStoreStatus()
+      assert(r.status == HttpStatusCode.OK)
+      assert(r.storeStatus().tokenExpiresAt == expiresAt.toString())
+      assert(TEST_ADMIN_TOKEN.value !in r.bodyAsText())
+    }
+  }
+
+  @Test
+  fun `store status reports no expiry for a token that does not expire`() {
+    withDssApp(deps(tokens = tokensWithAcme()), authenticateAsMonolith = true) { client ->
+      assert(client.getStoreStatus().storeStatus().tokenExpiresAt == null)
     }
   }
 
@@ -615,6 +648,111 @@ class ShopifyStoreHandlersTest {
   // ---------- helpers ----------
 
   /** Values that are not a shop: no Shopify subdomain at all, and an outside host with a path or a fragment after it. */
+  // ---------- the token refresh ----------
+
+  @Test
+  fun `token refresh without the bearer token is a 401 before anything is sent to Shopify`() {
+    val oauth = FakeShopifyOAuthService()
+    withDssApp(deps(oauth = oauth)) { client ->
+      val r = client.postTokenRefresh()
+
+      assert(r.status == HttpStatusCode.Unauthorized)
+      assert(r.headers[HttpHeaders.WWWAuthenticate] != null)
+    }
+    assert(oauth.refreshAccessTokenCalls.isEmpty())
+  }
+
+  @Test
+  fun `token refresh with a malformed subdomain or a blank refresh token is a 400 before anything is sent`() {
+    val oauth = FakeShopifyOAuthService()
+    withDssApp(deps(oauth = oauth), authenticateAsMonolith = true) { client ->
+      malformedSubdomains.forEach { malformed ->
+        val r = client.postTokenRefresh(shopifySubdomain = malformed)
+        assert(r.status == HttpStatusCode.BadRequest)
+        assert(r.errorMessage() == "Invalid shopify_subdomain: not a valid Shopify domain")
+      }
+      val blank = client.postTokenRefresh(refreshToken = " ")
+      assert(blank.status == HttpStatusCode.BadRequest)
+      assert("refresh_token is required" in blank.errorMessage())
+    }
+    assert(oauth.refreshAccessTokenCalls.isEmpty())
+  }
+
+  @Test
+  fun `token refresh answers the pair Shopify granted, with its lifetimes`() {
+    val oauth = FakeShopifyOAuthService()
+    withDssApp(deps(oauth = oauth), authenticateAsMonolith = true) { client ->
+      val r = client.postTokenRefresh()
+
+      assert(r.status == HttpStatusCode.OK)
+      val expected = ShopifyTokenRefreshResponse(
+        apiKey = "shpat_fake_refreshed",
+        expiresIn = 3600,
+        refreshToken = "shprt_fake_refreshed",
+        refreshTokenExpiresIn = 7776000,
+      )
+      assert(r.body<ShopifyTokenRefreshResponse>() == expected)
+    }
+    assert(oauth.refreshAccessTokenCalls == listOf(RecordedRefresh(ACME_SHOP, ShopifyRefreshToken("shprt_old"))))
+  }
+
+  /** The monolith clears the store's tokens on this answer only, so it carries a code a bearer refusal cannot have. */
+  @Test
+  fun `token refresh answers Shopify's final refusal with a 401 that names it`() {
+    val oauth = FakeShopifyOAuthService().apply { refreshAccessTokenResult = Failure(OAuthError.RefreshTokenRefused) }
+    withDssApp(deps(oauth = oauth), authenticateAsMonolith = true) { client ->
+      val r = client.postTokenRefresh()
+
+      assert(r.status == HttpStatusCode.Unauthorized)
+      assert(r.headers[HttpHeaders.WWWAuthenticate] == null)
+      val body = r.body<ShopifyConnectionError>()
+      assert(body.code == SHOPIFY_REFRESH_TOKEN_REFUSED_CODE)
+      assert(body.error == DssError.ShopifyRefreshTokenRefused.message)
+    }
+  }
+
+  /** A wrong client secret included: ours to fix, and the monolith keeps the tokens while it retries. */
+  @Test
+  fun `token refresh answers every other failure with a 502`() {
+    val failures = listOf(OAuthError.RefreshRejected(401, "invalid_client"), OAuthError.Transport("Shopify answered HTTP 503"))
+    failures.forEach { failure ->
+      val oauth = FakeShopifyOAuthService().apply { refreshAccessTokenResult = Failure(failure) }
+      withDssApp(deps(oauth = oauth), authenticateAsMonolith = true) { client ->
+        val r = client.postTokenRefresh()
+
+        assert(r.status == HttpStatusCode.BadGateway) { "$failure" }
+        assert(r.errorMessage() == "Shopify did not refresh the token") { "$failure" }
+      }
+    }
+  }
+
+  /** Both tokens pass through on the wire, both ways; neither may reach a log line, on success or on a refusal. */
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `token refresh logs neither token, and logs a refusal of the app's credentials at error`() =
+    withFakeShopifyServer { server, shopifyClient ->
+      val oauth = HttpShopifyOAuthService(shopifyClient, "client-id-test", ShopifyAppSecret(TEST_APP_SECRET), "https://dss.test/cb")
+      server.oauthAccessTokenResponse = """
+        {"access_token": "shpat_refreshed_on_the_wire", "scope": "read_products", "expires_in": 3600,
+         "refresh_token": "shprt_refreshed_on_the_wire", "refresh_token_expires_in": 7776000}
+      """.trimIndent()
+      val lines = capturingLogs {
+        withDssApp(deps(oauth = oauth), authenticateAsMonolith = true) { client ->
+          assert(client.postTokenRefresh().status == HttpStatusCode.OK)
+          server.oauthStatus = HttpStatusCode.Unauthorized
+          server.oauthAccessTokenResponse = """{"error": "invalid_client"}"""
+          assert(client.postTokenRefresh().status == HttpStatusCode.BadGateway)
+        }
+      }
+
+      val secrets = listOf("shprt_old", "shpat_refreshed_on_the_wire", "shprt_refreshed_on_the_wire", TEST_APP_SECRET)
+      assert(lines.none { line -> secrets.any { it in line } })
+      assert(lines.count { it.startsWith("INFO Shopify token refreshed for the monolith") } == 1)
+      val refused = lines.filter { it.startsWith("ERROR Shopify refused to refresh the token") }
+      assert(refused.size == 1)
+      assert("status=401 error=invalid_client" in refused.single())
+    }
+
   private val malformedSubdomains = listOf("!!invalid!!", "evil.com/", "evil.com#.myshopify.com")
 
   private suspend fun HttpClient.getStoreStatus(shopifySubdomain: String = "acme"): HttpResponse =
@@ -622,6 +760,12 @@ class ShopifyStoreHandlersTest {
 
   private suspend fun HttpClient.postRegisterWebhooks(shopifySubdomain: String = "acme"): HttpResponse =
     postJson(Paths.storesShopifyWebhooksRegister, RegisterShopifyWebhooksRequest(shopifySubdomain))
+
+  private suspend fun HttpClient.postTokenRefresh(
+    shopifySubdomain: String = "acme",
+    refreshToken: String = "shprt_old",
+  ): HttpResponse =
+    postJson(Paths.storesShopifyTokenRefresh, ShopifyTokenRefreshRequest(shopifySubdomain, refreshToken))
 
   private suspend fun HttpResponse.storeStatus(): ShopifyStoreStatusResponse = body()
 
@@ -638,6 +782,7 @@ class ShopifyStoreHandlersTest {
     shopify: FakeShopifyGraphqlService? = FakeShopifyGraphqlService(),
     tokenSourceUnavailable: Boolean = false,
     clock: Clock = Clock.systemUTC(),
+    oauth: ShopifyOAuthService = FakeShopifyOAuthService(),
   ): DssDependencies = testDependencies(
     config = config,
     monolith = monolith,
@@ -646,5 +791,6 @@ class ShopifyStoreHandlersTest {
     honorTokenStore = true,
     tokenSourceUnavailable = tokenSourceUnavailable,
     clock = clock,
+    oauthClient = oauth,
   )
 }

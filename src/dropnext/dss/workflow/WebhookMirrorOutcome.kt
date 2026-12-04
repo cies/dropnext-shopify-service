@@ -28,6 +28,13 @@ sealed interface WebhookMirrorOutcome {
 
   /** Every mirror slot was taken when the delivery arrived, so no work was started; the redelivery finds a quieter service. */
   data object Overloaded : WebhookMirrorOutcome
+
+  /**
+   * A compliance request the monolith did not record. It is never acknowledged, whatever the cause: a `200` would lose
+   * a privacy request for good, where a redelivery may yet be recorded. [label] counts it: what the delivery lacked
+   * (`no_shop_domain`, `no_webhook_ref`), or the monolith's failure ([monolithError]), a `400` included.
+   */
+  data class PrivacyRequestNotRecorded(val label: String, val monolithError: MonolithError? = null) : WebhookMirrorOutcome
 }
 
 /**
@@ -84,7 +91,9 @@ val WebhookMirrorOutcome.isTransient: Boolean
       is MonolithError.Rejected -> error.status >= 500 || error.refusesOurKey
       is MonolithError.Undecodable -> false
     }
-    is WebhookMirrorOutcome.TokenUnavailable, is WebhookMirrorOutcome.TimedOut, is WebhookMirrorOutcome.Overloaded -> true
+    is WebhookMirrorOutcome.TokenUnavailable, is WebhookMirrorOutcome.TimedOut, is WebhookMirrorOutcome.Overloaded,
+    is WebhookMirrorOutcome.PrivacyRequestNotRecorded,
+      -> true
   }
 
 /** A `401` or a `403`: the monolith does not take the key we sent, which no redelivery fixes before someone acts. */

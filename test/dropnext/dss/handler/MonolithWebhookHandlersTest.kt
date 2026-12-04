@@ -37,6 +37,7 @@ import dropnext.dss.lib.shopify.graphql.ShopifyError
 import dropnext.dss.lib.shopify.graphql.ShopifyFulfillmentEvent
 import dropnext.dss.lib.shopify.token.InMemoryShopTokenStore
 import dropnext.dss.lib.shopify.token.ShopLookup
+import dropnext.dss.lib.shopify.token.ShopToken
 import dropnext.dss.lib.slf4j.ROUTE_MDC_KEY
 import dropnext.dss.lib.slf4j.SHOP_MDC_KEY
 import dropnext.dss.path.Paths
@@ -541,7 +542,7 @@ class MonolithWebhookHandlersTest {
     val fakeShopify = FakeShopifyGraphqlService().apply { orderForDssResult = Success(minimalOrder()) }
     val slowTokenStore = InMemoryShopTokenStore(fallback = { _ ->
       clock += 20.seconds
-      ShopLookup.Found(ShopifyAdminToken("shpat_after_a_slow_lookup"))
+      ShopLookup.Found(ShopToken(ShopifyAdminToken("shpat_after_a_slow_lookup"), expiresAt = null))
     })
     val deps = testDependencies(
       shopify = fakeShopify,
@@ -731,6 +732,44 @@ class MonolithWebhookHandlersTest {
     assert(first.missingAccessScopes == null)
     assert(second.grantedAccessScopes == listOf("read_products"))
     assert(second.missingAccessScopes == listOf("write_fulfillments"))
+  }
+
+  @Test
+  fun `PUT stores api-key forwards an expiring token's refresh token and lifetimes, and caches the token until its expiry`() {
+    val now = Instant.parse("2026-12-03T12:00:00Z")
+    val tokens = InMemoryShopTokenStore()
+    val fake = FakeMonolithService()
+    val deps = testDependencies(shopTokens = tokens, monolith = fake, clock = Clock.fixed(now, ZoneOffset.UTC))
+    withDssApp(deps, authenticateAsMonolith = true) { client ->
+      val request = UpdateStoreApiKeyRequest(
+        shopifySubdomain = "acme",
+        apiKey = "shpat_new",
+        shopifyShopRef = 99L,
+        refreshToken = "shprt_new",
+        expiresIn = 3600L,
+        refreshTokenExpiresIn = 7776000L,
+      )
+      assert(client.putJson(Paths.storesApiKey, request).status == HttpStatusCode.OK)
+    }
+    val forwarded = fake.putStoreApiKeyCalls.single()
+    assert(forwarded.refreshToken == "shprt_new")
+    assert(forwarded.expiresIn == 3600L)
+    assert(forwarded.refreshTokenExpiresIn == 7776000L)
+    assert(tokens.expiresAt(ACME_SHOP) == now.plusSeconds(3600))
+  }
+
+  @Test
+  fun `PUT stores api-key refuses a refresh token without its lifetimes as 400 without touching the cache`() {
+    val tokens = InMemoryShopTokenStore()
+    val fake = FakeMonolithService()
+    withDssApp(testDependencies(shopTokens = tokens, monolith = fake), authenticateAsMonolith = true) { client ->
+      val request = UpdateStoreApiKeyRequest(shopifySubdomain = "acme", apiKey = "shpat_new", shopifyShopRef = 99L, refreshToken = "shprt_new")
+      val r = client.putJson(Paths.storesApiKey, request)
+      assert(r.status == HttpStatusCode.BadRequest)
+      assert("refresh_token, expires_in and refresh_token_expires_in come together" in r.errorMessage())
+    }
+    assert(tokens.cached(ACME_SHOP) == null)
+    assert(fake.putStoreApiKeyCalls.isEmpty())
   }
 
   /** The answer used to be a `200` with `store_id: 0`, which the caller could not tell from a persisted token. */

@@ -41,9 +41,23 @@ class ShopifyWebhookTopicTest {
 
   @Test
   fun `unknown topic falls into Other and preserves the raw value`() {
-    val parsed = ShopifyWebhookTopic.parse("shop/redact")
+    val parsed = ShopifyWebhookTopic.parse("customers/update")
     assert(parsed is ShopifyWebhookTopic.Other)
-    assert((parsed as ShopifyWebhookTopic.Other).raw == "shop/redact")
+    assert((parsed as ShopifyWebhookTopic.Other).raw == "customers/update")
+  }
+
+  @Test
+  fun `parses each compliance topic header`() {
+    assert(ShopifyWebhookTopic.parse("customers/data_request") == ShopifyWebhookTopic.CustomersDataRequest)
+    assert(ShopifyWebhookTopic.parse("customers/redact") == ShopifyWebhookTopic.CustomersRedact)
+    assert(ShopifyWebhookTopic.parse("shop/redact") == ShopifyWebhookTopic.ShopRedact)
+  }
+
+  /** Subscribed in the app's configuration only: the Admin API cannot register them, so nothing tries to. */
+  @Test
+  fun `the compliance topics have no subscription topic and are not among the registered ones`() {
+    assert(ShopifyWebhookTopic.compliance.all { it.subscriptionTopic == null })
+    assert(ShopifyWebhookTopic.compliance.none { it in ShopifyWebhookTopic.known })
   }
 
   @Test

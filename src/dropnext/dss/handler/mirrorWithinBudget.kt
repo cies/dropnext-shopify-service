@@ -1,6 +1,8 @@
 package dropnext.dss.handler
 
 import dropnext.dss.contract.CreateShopifyOrderRequest
+import dropnext.dss.contract.StorePrivacyRequestRequest
+import dropnext.dss.contract.StorePrivacyRequestResponse
 import dropnext.dss.contract.StoreUninstallRequest
 import dropnext.dss.contract.StoreUninstallResponse
 import dropnext.dss.contract.UpsertProductVariantsRequest
@@ -64,6 +66,9 @@ private class WriteTrackingMonolithService(private val delegate: MonolithService
 
   override suspend fun postStoreUninstall(request: StoreUninstallRequest): MonolithResult<StoreUninstallResponse> =
     write { delegate.postStoreUninstall(request) }
+
+  override suspend fun postStorePrivacyRequest(request: StorePrivacyRequestRequest): MonolithResult<StorePrivacyRequestResponse> =
+    write { delegate.postStorePrivacyRequest(request) }
 
   private inline fun <T> write(block: () -> T): T {
     writeStarted = true

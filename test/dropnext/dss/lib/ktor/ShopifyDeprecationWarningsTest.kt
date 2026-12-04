@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 
 
-private const val SHOP_IDENTITY = """{"data":{"shop":{"id":"gid://shopify/Shop/1","myshopifyDomain":"acme.myshopify.com"}}}"""
+private const val SHOP_IDENTITY = """{"data":{"shop":{"id":"gid://shopify/Shop/1","myshopifyDomain":"acme.myshopify.com","name":"Acme Apparel","shopAddress":{"countryCodeV2":"US"}}}}"""
 
 
 /** Through the real Graphql client on the shared client, so the operation name is read from the body production sends. */
