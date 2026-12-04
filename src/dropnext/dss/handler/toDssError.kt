@@ -44,12 +44,15 @@ fun ShopifyError.toDssError(): DssError = when (this) {
  * A merchant's browser reads these. A code Shopify refused is theirs to redo, so the answer says to start the
  * install again; Shopify not answering is upstream, and the page stays as terse as before.
  * The two refusals of a refresh never come out of a code exchange; they are answered as the refresh route answers them.
+ * Nor does a refused ID token, which the embedded page's install answers as an unverified request.
  */
 fun OAuthError.toDssError(): DssError = when (this) {
   is OAuthError.CodeRejected ->
     DssError.InvalidRequest("OAuth failed: Shopify refused the authorization code (HTTP $httpStatus); start the install again")
   is OAuthError.Transport -> DssError.UpstreamFailure("OAuth failed: could not exchange authorization code")
   is OAuthError.RefreshTokenRefused, is OAuthError.RefreshRejected -> toTokenRefreshDssError()
+  // The embedded page's token exchange: a fresh load of the app from the Shopify admin brings a fresh ID token.
+  is OAuthError.IdTokenRejected -> DssError.UnverifiedEmbeddedRequest("Open the app from your Shopify admin again.")
 }
 
 /**

@@ -184,7 +184,6 @@ fun dssDependencies(
     config.dssBaseUrl,
     config.portalBaseUrl + OutBoundMonolithPortalPaths.retailerPortalRoot,
     config.appCustom,
-    config.appClientId,
     oauthClient,
     shopifyGraphqlServiceFactory,
     monolithService,
@@ -197,6 +196,9 @@ fun dssDependencies(
       StoreFormLink(config.portalBaseUrl + OutBoundMonolithPortalPaths.createShopifyStore, key, clock)
     },
     appClientId = config.appClientId,
+    appClientSecret = config.appClientSecret,
+    shopifyOAuthService = oauthClient,
+    shopTokens = shopTokens,
     dssBaseUrl = config.dssBaseUrl,
     portalUrl = config.portalBaseUrl + OutBoundMonolithPortalPaths.retailerPortalRoot,
     monolithService = monolithService,

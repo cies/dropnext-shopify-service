@@ -132,14 +132,22 @@ There are two apps, and both stay.
 Staging's is custom-distributed (`SHOPIFY_APP_CUSTOM=true`): it is not in the App Store, its settings are kept by hand
 as this section lists them, and the consequences are listed under "Shopify app distribution" in
 `.claude/rules/oauth-install.md`.
-Production's is a public app, a new one with its own client credentials, described by `shopify.app.toml`.
+Production's is a public app, a new one with its own client credentials, described by `shopify.app.toml`. Shopify
+installs it itself (managed installation), and the embedded page gets its token by Shopify's token exchange: it has no
+OAuth callback (see `.claude/rules/oauth-install.md`).
 
-* Set the app's **Allowed redirection URL** to exactly `{DSS_BASE_URL}{OAUTH_REDIRECT_PATH}`
+* The custom app's **Allowed redirection URL** is exactly `{DSS_BASE_URL}{OAUTH_REDIRECT_PATH}`
   (the path defaults to `/oauth/callback`).
 * The scopes the install requests are code, never a setting: `ShopifyAccessScope` in
   `src/dropnext/dss/domain/ShopifyAccessScope.kt`.
-  Changing them takes a deploy, and an installed shop keeps what it granted until it opens the install link again.
-  Mirror them in the Partner Dashboard ([access scopes](https://shopify.dev/docs/api/usage/access-scopes)):
+  Changing them takes a deploy of this service, and for each app a release of its own:
+  * the public app: the same list in `shopify.app.toml` (a test keeps the two equal), released with
+    `shopify app deploy`. Shopify asks a merchant who has the app to approve the added scopes the next time they open
+    it, and the embedded page then exchanges a token with them;
+  * the custom app: the Partner Dashboard, and an installed shop keeps what it granted until it opens the install link
+    again.
+
+  The list ([access scopes](https://shopify.dev/docs/api/usage/access-scopes)):
   * `read_products`: loading a product for the product webhooks, and the product count on the install page.
   * `read_orders`: loading an order for the order webhook, the shipment sync and the tracking updates.
   * `write_merchant_managed_fulfillment_orders`: fulfilling order lines at the merchant's own locations.
@@ -154,7 +162,7 @@ Production's is a public app, a new one with its own client credentials, describ
   `shopify.app.toml` released with the Shopify CLI.
   A handful of settings that change about once a year does not pay for what the file brings along:
   the CLI (a Node tool) in a Kotlin repo, `shopify app deploy` as a second release next to `dnc deploy`,
-  and fields of its own to keep right (`application_url`, `embedded`, and the install flow flag beside our own OAuth).
+  and fields of its own to keep right (`application_url`, `embedded`).
   The public app, being a new one, starts with one.
 
 
@@ -165,12 +173,12 @@ A value it cannot use fails the boot with a message naming the variable.
 
 | Variable | Required | Description |
 | -------- | -------- | ----------- |
-| `SHOPIFY_APP_CLIENT_ID` | yes | The app's client id, for the OAuth install, the token refresh and the link into the app in the admin (`/admin-app`). The monolith does not have it. |
-| `SHOPIFY_APP_CLIENT_SECRET` | yes | The app's secret: the OAuth HMAC, the code exchange, the token refresh the monolith asks for, and the webhook HMAC. Only this service holds it. |
+| `SHOPIFY_APP_CLIENT_ID` | yes | The app's client id, for the OAuth install, the token exchange, the ID token's audience, the token refresh and the link into the app in the admin (`/admin-app`). The monolith does not have it. |
+| `SHOPIFY_APP_CLIENT_SECRET` | yes | The app's secret: the OAuth HMAC, the code and token exchanges, the ID token's signature, the token refresh the monolith asks for, and the webhook HMAC. Only this service holds it. |
 | `DSS_BASE_URL` | yes | This service's public `https://` origin (a tunnel in development). |
-| `SHOPIFY_APP_CUSTOM` | no | `true` for the custom app (staging): the monolith's install link, the install page and `PUT /stores/api-key`. Absent or `false` is the public app: installs come from its App Store listing, the callback hands the monolith a pending installation and redirects to the app in the shop's admin, `/app` is the embedded page (which links an unclaimed install to the retailer portal), and `/admin-app` the monolith's link into it. |
+| `SHOPIFY_APP_CUSTOM` | no | `true` for the custom app (staging): the monolith's install link, the OAuth callback, the install page and `PUT /stores/api-key`. Absent or `false` is the public app: Shopify installs it from its App Store listing, `/app` is the embedded page, which gets the shop's token by a token exchange (`POST /app/install`), hands the monolith a pending installation and links an unclaimed install to the retailer portal, and `/admin-app` is the monolith's link into it. `/install` and the OAuth callback answer it a `404`. |
 | `SHOPIFY_SHOP_LINK_KEY` | public app | Signs the shop link with which the public app's embedded page sends an unclaimed install to the retailer portal. The same value as the monolith's, never Shopify's client secret. At least 32 characters; required unless `SHOPIFY_APP_CUSTOM=true`. |
-| `OAUTH_REDIRECT_PATH` | no | Default `/oauth/callback`. Must match the app's redirection URL. |
+| `OAUTH_REDIRECT_PATH` | no | Default `/oauth/callback`. Must match the custom app's redirection URL. |
 | `PORT` | no | `8080` when unset; an empty value means the image's `9999`. Anything that is not a port fails the boot. |
 | `MONOLITH_BASE_URL` | yes | The root URL of the monolith's DSS API, such as `https://staging.dropnext.com/api/shopify-service/v1`, without a trailing slash. Its origin is also where the install page sends the merchant on (`/retailer-portal`), so it must be the host the portals are on. |
 | `MONOLITH_API_PREFIX` | no | A further path inserted after the base URL. Empty by default. |

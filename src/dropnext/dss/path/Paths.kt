@@ -24,6 +24,9 @@ object Paths {
   /** The public app's `application_url`: the page Shopify shows in the shop's admin (`shopify.app.toml`). */
   const val app = "/app"
 
+  /** Where the embedded page posts an ID token to get the shop's token, by Shopify's token exchange. */
+  const val appInstall = "/app/install"
+
   /** Redirects to the app in the shop's admin, which only this service can name: its address holds the client id. */
   const val adminApp = "/admin-app"
 

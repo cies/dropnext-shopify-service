@@ -39,7 +39,7 @@ fun Application.dssModule(deps: DssDependencies, warmUp: WarmUp) {
   installCallId()
   installCallLogging(enabled = deps.config.mode == DssMode.DEV)
   installRequestBodyLimit()
-  installStatusPages(plainTextErrorPaths = setOf(Paths.install, deps.config.oauthRedirectPath, Paths.app))
+  installStatusPages(plainTextErrorPaths = setOf(Paths.install, deps.config.oauthRedirectPath, Paths.app, Paths.appInstall))
   installJsonContentNegotiation()
   installRequestValidation()
   installMonolithWebhookAuth(deps.config.monolithToDssApiKey)

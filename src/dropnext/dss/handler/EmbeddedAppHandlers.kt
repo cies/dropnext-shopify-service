@@ -7,24 +7,33 @@ import dropnext.dss.lib.ktor.DssError
 import dropnext.dss.lib.ktor.respondTextError
 import dropnext.dss.lib.monolith.MonolithService
 import dropnext.dss.lib.shopify.graphql.ShopifyGraphqlServiceFactory
+import dropnext.dss.lib.shopify.idtoken.IdTokenVerification
+import dropnext.dss.lib.shopify.idtoken.verifyShopifyIdToken
+import dropnext.dss.lib.shopify.oauth.OAuthError
+import dropnext.dss.lib.shopify.oauth.ShopifyOAuthService
 import dropnext.dss.lib.shopify.oauth.adminAppUrl
+import dropnext.dss.lib.shopify.token.ShopTokenStore
 import dropnext.dss.lib.shopify.webhook.ShopifyHmacVerifierService
 import dropnext.dss.lib.slf4j.SHOP_MDC_KEY
 import dropnext.dss.lib.slf4j.currentTraceId
 import dropnext.dss.lib.slf4j.withMdcEntries
 import dropnext.dss.domain.EmbeddedAppState
+import dropnext.dss.domain.MonolithPersistOutcome
+import dropnext.dss.domain.ShopifyAppSecret
 import dropnext.dss.domain.ShopDomain
 import dropnext.dss.domain.ShopifyShopLinkKey
 import dropnext.dss.path.Paths
 import dropnext.dss.presentation.APP_BRIDGE_SCRIPT_URL
-import dropnext.dss.presentation.embeddedAppOAuthScript
+import dropnext.dss.presentation.embeddedAppInstallScript
 import dropnext.dss.presentation.renderEmbeddedAppPage
+import dropnext.dss.workflow.ShopInstallLocks
+import dropnext.dss.workflow.TokenExchangeOutcome
 import dropnext.dss.workflow.embeddedAppStateOf
+import dropnext.dss.workflow.installShopByTokenExchange
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.encodeURLQueryComponent
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.header
 import io.ktor.server.response.respondRedirect
@@ -49,13 +58,19 @@ private const val SHOPIFY_ADMIN_ORIGIN = "https://admin.shopify.com"
 
 /**
  * The public app's embedded page (`/app`), the app's `application_url`. Shopify loads it in the shop's admin with a
- * signed query, which is the only proof of the shop: no session token, no cookie, nothing the browser sends back.
- * Beside it, the way into it from outside the admin (`/admin-app`).
+ * signed query, which is the only proof of the shop: no cookie, nothing the browser sends back. For a shop without a
+ * usable token the page posts an ID token App Bridge issued to `POST /app/install`, which is how the public app gets
+ * its tokens: Shopify installs it itself (managed installation) and never calls an OAuth callback.
+ * Beside them, the way into the app from outside the admin (`/admin-app`).
  */
 class EmbeddedAppHandlers(
-  /** Null for the custom app (`SHOPIFY_APP_CUSTOM`), which has neither route. */
+  /** Null for the custom app (`SHOPIFY_APP_CUSTOM`), which has none of these routes. */
   private val storeFormLink: StoreFormLink?,
   private val appClientId: String,
+  /** What App Bridge signs an ID token with. */
+  private val appClientSecret: ShopifyAppSecret,
+  private val shopifyOAuthService: ShopifyOAuthService,
+  private val shopTokens: ShopTokenStore,
   private val dssBaseUrl: String,
   /** Where the page links a connected shop to: the retailer portal's root. */
   private val portalUrl: String,
@@ -65,6 +80,7 @@ class EmbeddedAppHandlers(
   private val clock: Clock,
 ) {
   private val webhookCallbackUrl = "$dssBaseUrl${Paths.webhooksShopify}"
+  private val installLocks = ShopInstallLocks()
 
   suspend fun handleEmbeddedApp(call: ApplicationCall) {
     val storeFormLink = storeFormLink ?: return call.respondTextError(DssError.NotFound("not found"))
@@ -80,12 +96,71 @@ class EmbeddedAppHandlers(
     withMdcEntries(SHOP_MDC_KEY to shop.normalizedShopifyHost) {
       val state = embeddedAppStateOf(shop, monolithService, shopifyGraphqlServiceFactory, webhookCallbackUrl)
       log.info { "Embedded page shown state=${state.logLabel()}" }
-      val installUrl = "$dssBaseUrl${Paths.install}?shop=${shop.normalizedShopifyHost.encodeURLQueryComponent()}"
-      call.response.header(CONTENT_SECURITY_POLICY_HEADER, contentSecurityPolicy(shop, state, installUrl))
+      call.response.header(CONTENT_SECURITY_POLICY_HEADER, contentSecurityPolicy(shop, state))
       val storeFormUrl = storeFormLink.forShop(shop)
-      val page = renderEmbeddedAppPage(state, shop, appClientId, portalUrl, installUrl, storeFormUrl, currentTraceId())
+      val traceId = currentTraceId()
+      val page = renderEmbeddedAppPage(state, shop, appClientId, portalUrl, Paths.appInstall, storeFormUrl, traceId)
       val status = if (state == EmbeddedAppState.Unavailable) HttpStatusCode.ServiceUnavailable else HttpStatusCode.OK
       call.respondText(page, ContentType.Text.Html, status)
+    }
+  }
+
+  /**
+   * `POST /app/install`: the page's script posts the ID token App Bridge issued, as `Authorization: Bearer`, and this
+   * exchanges it for the shop's token ([installShopByTokenExchange], which decides again whether one is needed).
+   * The ID token is the only proof of the shop; the request names no other. A refusal says nothing of why: the reason is
+   * in the log line. The answer is `{"state": …}`, which the script reads: `awaiting_claim` or `connected` reload the
+   * page, `grant_incomplete` is a store that took the new token but still lacks a scope Shopify has not granted.
+   */
+  suspend fun handleInstall(call: ApplicationCall) {
+    if (storeFormLink == null) return call.respondTextError(DssError.NotFound("not found"))
+    call.response.header(HttpHeaders.CacheControl, "no-store")
+    val idToken = call.bearerToken() ?: run {
+      log.warn { "Embedded install refused: no bearer ID token" }
+      return call.respondTextError(DssError.UnverifiedEmbeddedRequest(REOPEN_THE_APP))
+    }
+    val shop = when (val verified = verifyShopifyIdToken(idToken, appClientId, appClientSecret, clock.instant())) {
+      is IdTokenVerification.Verified -> verified.shop
+      is IdTokenVerification.Refused -> {
+        log.warn { "Embedded install refused: the ID token did not verify reason=${verified.reason.name.lowercase()}" }
+        return call.respondTextError(DssError.UnverifiedEmbeddedRequest(REOPEN_THE_APP))
+      }
+    }
+    withMdcEntries(SHOP_MDC_KEY to shop.normalizedShopifyHost) {
+      val outcome = installShopByTokenExchange(
+        shop,
+        idToken,
+        shopifyOAuthService,
+        monolithService,
+        shopifyGraphqlServiceFactory,
+        shopTokens,
+        webhookCallbackUrl,
+        installLocks,
+      )
+      when (outcome) {
+        is TokenExchangeOutcome.NotExchanged -> when (val state = outcome.state) {
+          EmbeddedAppState.AwaitingClaim -> call.respondInstallState("awaiting_claim")
+          is EmbeddedAppState.Connected -> call.respondInstallState("connected")
+          EmbeddedAppState.Unavailable ->
+            call.respondText("DropNext cannot be reached right now.", status = HttpStatusCode.ServiceUnavailable)
+          is EmbeddedAppState.Install -> error("an install answered that it needs one: ${state.reason}")
+        }
+        is TokenExchangeOutcome.ExchangeFailed -> when (outcome.error) {
+          is OAuthError.IdTokenRejected -> call.respondTextError(DssError.UnverifiedEmbeddedRequest(REOPEN_THE_APP))
+          else -> call.respondTextError(DssError.UpstreamFailure("Shopify did not exchange the ID token"))
+        }
+        is TokenExchangeOutcome.Installed -> {
+          val report = outcome.report
+          when (report.monolithPersist) {
+            MonolithPersistOutcome.HeldForClaim -> call.respondInstallState("awaiting_claim")
+            is MonolithPersistOutcome.Persisted ->
+              call.respondInstallState(if (report.accessScopes.isComplete) "connected" else "grant_incomplete")
+            // Not `Failed.toDssError()`, whose text says the token is cached: a held install's token is not.
+            is MonolithPersistOutcome.Failed ->
+              call.respondTextError(DssError.UpstreamFailure("DropNext did not take the store's token"))
+          }
+        }
+      }
     }
   }
 
@@ -119,21 +194,35 @@ class EmbeddedAppHandlers(
 
   /**
    * Shopify's iframe protection: the page may be framed by the shop's own admin and Shopify's, and by nothing else, on
-   * every answer. Scripts: App Bridge, and the one line that leaves the iframe, by its hash.
+   * every answer. Scripts: App Bridge, and the script that installs, by its hash. The script's `fetch` goes to this
+   * page's own origin, which no `connect-src` restricts.
    */
-  private fun contentSecurityPolicy(shop: ShopDomain, state: EmbeddedAppState, installUrl: String): String {
-    val oauthScript =
-      if (state == EmbeddedAppState.StartOAuth) " '${cspScriptHash(embeddedAppOAuthScript(installUrl))}'"
+  private fun contentSecurityPolicy(shop: ShopDomain, state: EmbeddedAppState): String {
+    val installScript =
+      if (state is EmbeddedAppState.Install) " '${cspScriptHash(embeddedAppInstallScript(Paths.appInstall))}'"
       else ""
     return "frame-ancestors https://${shop.normalizedShopifyHost} $SHOPIFY_ADMIN_ORIGIN; " +
-      "script-src ${APP_BRIDGE_SCRIPT_URL.substringBeforeLast('/')}/$oauthScript"
+      "script-src ${APP_BRIDGE_SCRIPT_URL.substringBeforeLast('/')}/$installScript"
   }
 }
+
+private const val REOPEN_THE_APP = "Open the app from your Shopify admin again."
+
+/** The ID token of `Authorization: Bearer <token>`; null without one. */
+private fun ApplicationCall.bearerToken(): String? {
+  val (scheme, token) = request.headers[HttpHeaders.Authorization]?.trim()?.split(' ', limit = 2)
+    ?.takeIf { it.size == 2 } ?: return null
+  return token.trim().takeIf { scheme.equals("Bearer", ignoreCase = true) && it.isNotEmpty() }
+}
+
+/** The page's script reads `state`; the trace id travels in its header as on every answer. */
+private suspend fun ApplicationCall.respondInstallState(state: String) =
+  respondText("""{"state":"$state"}""", ContentType.Application.Json)
 
 private fun EmbeddedAppState.logLabel(): String = when (this) {
   is EmbeddedAppState.Connected -> "connected"
   EmbeddedAppState.AwaitingClaim -> "awaiting_claim"
-  EmbeddedAppState.StartOAuth -> "start_oauth"
+  is EmbeddedAppState.Install -> "install_${reason.name.lowercase()}"
   EmbeddedAppState.Unavailable -> "unavailable"
 }
 

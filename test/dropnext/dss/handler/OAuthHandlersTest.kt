@@ -397,81 +397,28 @@ class OAuthHandlersTest {
     assert("shprt_must_not_leak" !in page)
   }
 
-  // ---------- the public app: the install is held for a retailer, and the browser goes to the app in the admin ----------
+  // ---------- the public app: Shopify installs it, and no route of this service runs OAuth for it ----------
 
-  /** Shopify asks an app to take the merchant to its own UI after the grant; that page links on to DropNext. */
+  /**
+   * Shopify's managed installation never sends a public-app shop through the code grant, and the embedded page gets
+   * its token by a token exchange. An old bookmark of `/install` lands here: the app is opened from the admin instead.
+   */
   @Test
-  fun `the public app's callback hands the monolith a pending installation and sends the browser to the app`() {
+  fun `the public app has neither the install nor the callback`() {
     val monolith = FakeMonolithService()
-    val shopify = FakeShopifyGraphqlService(ACME_SHOP).apply {
-      shopIdentityResult = Success(testShopIdentity(name = "Acme Apparel", countryCode = "US"))
-    }
-    val oauth = FakeShopifyOAuthService().apply { exchangeCodeResult = Success(expiringGrant) }
-    val config = testConfig(monolithBaseUrl = "https://portal.test/api/shopify-service/v1", appCustom = false)
-    val tokens = InMemoryShopTokenStore()
-    withDssApp(deps(config, oauth = oauth, monolith = monolith, shopify = shopify, tokens = tokens)) { client ->
-      val r = client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP)))
-
-      assert(r.status == HttpStatusCode.Found)
-      assert(r.headers[HttpHeaders.CacheControl] == "no-store, no-cache, must-revalidate")
-      assert(r.headers["Referrer-Policy"] == "no-referrer")
-      assert(r.headers[HttpHeaders.Location] == "https://acme.myshopify.com/admin/apps/client-id-test")
-    }
-    val held = monolith.putPendingInstallationCalls.single()
-    assert(held.shopifyShopDomain == "acme.myshopify.com")
-    assert(held.shopifyShopRef == 9988L)
-    assert(held.shopName == "Acme Apparel")
-    assert(held.shopCountryCode == "US")
-    assert(held.apiKey == "shpat_fake_admin_token")
-    // Until a retailer claims it, the token is no store's: the cache would keep it past a discard.
-    assert(tokens.cached(ACME_SHOP) == null)
-    assert(held.refreshToken == "shprt_must_not_leak")
-    assert(held.expiresIn == 3600L)
-    assert(held.refreshTokenExpiresIn == 7776000L)
-    assert(held.grantedAccessScopes == ShopifyAccessScope.entries.map { it.handle })
-    assert(held.missingAccessScopes.isEmpty())
-    assert(monolith.putStoreApiKeyCalls.isEmpty())
-    assert(shopify.registerWebhookCalls.size == ShopifyWebhookTopic.known.size)
-    // No store reads a count, so the install does not ask for one.
-    assert(shopify.productCountCalls.isEmpty())
-  }
-
-  /** The public path builds another request than the custom app's, which the leak test above covers. */
-  @Test
-  @ResourceLock(GLOBAL_LOG_REGISTRY)
-  fun `the public app's callback logs the refresh token nowhere, and sends it nowhere but the monolith`() {
-    val monolith = FakeMonolithService()
-    val oauth = FakeShopifyOAuthService().apply { exchangeCodeResult = Success(expiringGrant) }
-    val config = testConfig(appCustom = false)
-    val captured = capturingLogs {
-      withDssApp(deps(config, oauth = oauth, monolith = monolith, shopify = FakeShopifyGraphqlService(ACME_SHOP))) { client ->
-        client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP)))
-      }
-    }
-    val response = captured.value
-
-    assert(response.status == HttpStatusCode.Found)
-    assert("shprt_must_not_leak" !in response.headers[HttpHeaders.Location]!!)
-    assert(captured.isNotEmpty())
-    assert(captured.none { "shprt_must_not_leak" in it })
-    assert(monolith.putPendingInstallationCalls.single().refreshToken == "shprt_must_not_leak")
-  }
-
-  @Test
-  fun `the public app's callback whose install the monolith did not hold renders the error page and redirects nowhere`() {
-    val monolith = FakeMonolithService().apply { putPendingInstallationStatus = 500 }
     val oauth = FakeShopifyOAuthService()
     val config = testConfig(appCustom = false)
     withDssApp(deps(config, oauth = oauth, monolith = monolith, shopify = FakeShopifyGraphqlService(ACME_SHOP))) { client ->
-      val r = client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP))) { header("X-Trace-Id", "held-trace-1") }
+      val install = client.get("${Paths.install}?shop=acme.myshopify.com")
+      val callback = client.get(signedCallbackUrl(oauth.signedState(ACME_SHOP)))
 
-      assert(r.status == HttpStatusCode.OK)
-      assert(r.headers[HttpHeaders.Location] == null)
-      val page = r.bodyAsText()
-      assert("<h1>DropNext could not add ${ACME_SHOP.normalizedShopifyHost}</h1>" in page)
-      assert("Reference for support: <code>held-trace-1</code>" in page)
+      assert(install.status == HttpStatusCode.NotFound)
+      assert(install.headers[HttpHeaders.Location] == null)
+      assert(callback.status == HttpStatusCode.NotFound)
     }
-    assert(monolith.putPendingInstallationCalls.size == 1)
+    assert(oauth.exchangeCodeCalls.isEmpty())
+    assert(monolith.putPendingInstallationCalls.isEmpty())
+    assert(monolith.putStoreApiKeyCalls.isEmpty())
   }
 
   @Test

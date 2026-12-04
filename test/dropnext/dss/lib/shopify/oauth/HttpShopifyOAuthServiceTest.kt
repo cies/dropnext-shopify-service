@@ -444,6 +444,126 @@ class HttpShopifyOAuthServiceTest {
     }
   }
 
+  // ---------- exchangeIdToken, against a fake Shopify ----------
+
+  /** Shopify's token exchange: the ID token App Bridge issued, traded for an expiring offline token, form-encoded. */
+  @Test
+  fun `exchangeIdToken posts the token exchange form-encoded, with the app credentials and the ID token`() =
+    withFakeShopify { server, service ->
+      server.oauthAccessTokenResponse = refreshGrantResponse
+
+      service.exchangeIdToken(shop, "id-token-abc")
+
+      assert(server.oauthContentTypes.single()?.startsWith("application/x-www-form-urlencoded") == true)
+      val sent = parseQueryString(server.oauthCalls.single())
+      assert(sent["client_id"] == "client-id-123")
+      assert(sent["client_secret"] == "client-secret-xyz")
+      assert(sent["grant_type"] == "urn:ietf:params:oauth:grant-type:token-exchange")
+      assert(sent["subject_token"] == "id-token-abc")
+      assert(sent["subject_token_type"] == "urn:ietf:params:oauth:token-type:id_token")
+      assert(sent["requested_token_type"] == "urn:shopify:params:oauth:token-type:offline-access-token")
+      assert(sent["expiring"] == "1")
+      val expectedNames = setOf(
+        "client_id", "client_secret", "grant_type", "subject_token", "subject_token_type", "requested_token_type", "expiring",
+      )
+      assert(sent.names() == expectedNames)
+    }
+
+  @Test
+  fun `exchangeIdToken answers the token with its scopes and its expiry`() = withFakeShopify { server, service ->
+    server.oauthAccessTokenResponse = """
+      {
+        "access_token": "shpat_exchanged",
+        "scope": "read_products,read_orders",
+        "expires_in": 3600,
+        "refresh_token": "shprt_exchanged",
+        "refresh_token_expires_in": 7776000
+      }
+    """.trimIndent()
+
+    val grant = service.exchangeIdToken(shop, "id-token-abc").successValue()
+
+    val expiry = ShopifyTokenExpiry(
+      expiresAt = now.plusSeconds(3600),
+      expiresInSeconds = 3600,
+      refreshToken = ShopifyRefreshToken("shprt_exchanged"),
+      refreshTokenExpiresInSeconds = 7776000,
+    )
+    assert(grant == ShopifyAccessGrant(ShopifyAdminToken("shpat_exchanged"), listOf("read_products", "read_orders"), expiry))
+  }
+
+  /** An ID token lives a minute: a refused one is not retried, the page asks App Bridge for a fresh one. */
+  @Test
+  fun `exchangeIdToken reads Shopify's 400, and any other refusal but throttling and a timeout, as a refused ID token`() =
+    withFakeShopify { server, service ->
+      listOf(HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden).forEach { status ->
+        server.oauthStatus = status
+        server.oauthAccessTokenResponse = """{"error":"invalid_subject_token"}"""
+        val reason = service.exchangeIdToken(shop, "id-token-abc").failureReason()
+        assert(reason == OAuthError.IdTokenRejected(status.value)) { "$status: $reason" }
+      }
+    }
+
+  @Test
+  fun `exchangeIdToken reads a 5xx, throttling and a timeout as no answer`() = withFakeShopify { server, service ->
+    listOf(HttpStatusCode.ServiceUnavailable, HttpStatusCode.TooManyRequests, HttpStatusCode.RequestTimeout).forEach { status ->
+      server.oauthStatus = status
+      server.oauthAccessTokenResponse = """{"errors": "later"}"""
+      val reason = service.exchangeIdToken(shop, "id-token-abc").failureReason()
+      assert(reason is OAuthError.Transport) { "$status: $reason" }
+    }
+  }
+
+  @Test
+  fun `exchangeIdToken answers Transport when the connection is dropped`() = runBlocking {
+    FakeFlakyServer().use { flaky ->
+      shopifyRewritingHttpClient(URI(flaky.baseUrl).port).use { shopifyClient ->
+        val service = HttpShopifyOAuthService(shopifyClient, "client-id-123", ShopifyAppSecret("s"), "https://dss.example.com/oauth/callback")
+        val result = service.exchangeIdToken(shop, "id-token-abc")
+        assert(result.failureReason() is OAuthError.Transport)
+      }
+    }
+  }
+
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `exchangeIdToken logs an error for a token without an expiry, and none for an expiring one`() {
+    val nonExpiring = capturingLogs {
+      withFakeShopify { server, service ->
+        server.oauthAccessTokenResponse = """{"access_token":"shpat_fake_admin_token","scope":"read_products"}"""
+        service.exchangeIdToken(shop, "id-token-abc")
+      }
+    }
+    val expiring = capturingLogs {
+      withFakeShopify { server, service ->
+        server.oauthAccessTokenResponse = refreshGrantResponse
+        service.exchangeIdToken(shop, "id-token-abc")
+      }
+    }
+
+    val expected = "Shopify answered a non-expiring token to a token exchange that asked for an expiring one"
+    assert(nonExpiring.single { expected in it }.startsWith("ERROR "))
+    assert(expiring.none { expected in it })
+  }
+
+  /** The ID token proves a shop to whoever holds it for its minute; the client secret is the app's. */
+  @Test
+  @ResourceLock(GLOBAL_LOG_REGISTRY)
+  fun `exchangeIdToken logs neither the ID token nor the client secret, refused or not`() {
+    val lines = capturingLogs {
+      withFakeShopify { server, service ->
+        server.oauthAccessTokenResponse = refreshGrantResponse
+        service.exchangeIdToken(shop, "id-token-must-not-leak")
+        server.oauthStatus = HttpStatusCode.BadRequest
+        server.oauthAccessTokenResponse = """{"error":"invalid_subject_token"}"""
+        service.exchangeIdToken(shop, "id-token-must-not-leak")
+      }
+    }
+
+    assert(lines.none { "id-token-must-not-leak" in it })
+    assert(lines.none { "client-secret-xyz" in it })
+  }
+
   /** A fake Shopify serving the token exchange, reached through the shared helper so the service keeps its real URL. */
   private fun withFakeShopify(block: suspend (FakeShopifyGraphqlServer, ShopifyOAuthService) -> Unit) =
     withFakeShopifyServer { server, shopifyClient ->

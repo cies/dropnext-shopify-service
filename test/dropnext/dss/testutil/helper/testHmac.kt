@@ -18,6 +18,11 @@ fun hexHmacSha256(secret: String, message: String): String =
   rawHmacSha256(secret, message.toByteArray(StandardCharsets.UTF_8))
     .joinToString("") { "%02x".format(it) }
 
+/** An ID token's signature: Shopify signs `<header>.<payload>` with the app secret, as unpadded base64url. */
+fun base64UrlHmacSha256(secret: String, message: String): String =
+  java.util.Base64.getUrlEncoder().withoutPadding()
+    .encodeToString(rawHmacSha256(secret, message.toByteArray(StandardCharsets.UTF_8)))
+
 private fun rawHmacSha256(secret: String, body: ByteArray): ByteArray {
   val mac = Mac.getInstance("HmacSHA256")
   mac.init(SecretKeySpec(secret.toByteArray(StandardCharsets.UTF_8), "HmacSHA256"))

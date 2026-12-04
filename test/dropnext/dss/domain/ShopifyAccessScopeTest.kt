@@ -75,4 +75,27 @@ class ShopifyAccessScopeTest {
     val named = Regex("""`((?:read|write)_\w+)`""").findAll(section).map { it.groupValues[1] }.toSet()
     assert(named == everyHandle.toSet())
   }
+
+  /**
+   * Shopify installs the public app with the scopes of `shopify.app.toml` (managed installation), and the token
+   * exchange grants those: a scope added to the enum alone would never be granted, and the embedded page would ask for
+   * an install on every load.
+   */
+  @Test
+  fun `shopify app toml asks for exactly these scopes`() {
+    val toml = File(projectRoot, "shopify.app.toml").readText()
+    val scopesLine = toml.lines().single { it.trim().startsWith("scopes =") }
+    val listed = scopesLine.substringAfter('"').substringBeforeLast('"').split(',').map { it.trim() }
+
+    assert(listed.toSet() == everyHandle.toSet())
+    assert(listed.size == listed.toSet().size)
+  }
+
+  /** With the flag, Shopify would run the code grant, whose callback answers the public app a `404`. */
+  @Test
+  fun `shopify app toml leaves the install to Shopify`() {
+    val toml = File(projectRoot, "shopify.app.toml").readText()
+
+    assert("use_legacy_install_flow" !in toml)
+  }
 }

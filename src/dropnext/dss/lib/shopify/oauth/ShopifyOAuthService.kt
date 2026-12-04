@@ -8,8 +8,9 @@ import java.time.Instant
 
 
 /**
- * The three pre-token OAuth operations the installation flow needs, per app: the authorize redirect, the
- * signed `state` that defends the callback against CSRF and replay, and the code exchange; and the refresh of an
+ * The three pre-token OAuth operations the custom app's installation flow needs: the authorize redirect, the
+ * signed `state` that defends the callback against CSRF and replay, and the code exchange; the public app's token
+ * exchange, which Shopify's managed installation leaves to the embedded page; and the refresh of an
  * expiring token, which the monolith asks for, as only this service holds the app's client secret.
  * [HttpShopifyOAuthService] talks to Shopify; `FakeShopifyOAuthService` (in `test/`) answers what a test
  * configured, so a callback test needs no fake Shopify server just to sign a state.
@@ -29,6 +30,13 @@ interface ShopifyOAuthService {
    * expiring one, and the scopes granted with it.
    */
   suspend fun exchangeCode(shop: ShopDomain, code: String): OAuthResult<ShopifyAccessGrant>
+
+  /**
+   * Trades an ID token App Bridge issued to the embedded page for the shop's offline Admin token, asked for as an
+   * expiring one. Shopify keeps one such token per app and shop: the new one retires whatever was issued before.
+   * [shop] is the one the verified ID token named, never one from the request.
+   */
+  suspend fun exchangeIdToken(shop: ShopDomain, idToken: String): OAuthResult<ShopifyAccessGrant>
 
   /**
    * Trades [refreshToken] for the shop's next access token and refresh token. Shopify's final refusal of the refresh
@@ -66,9 +74,10 @@ data class ShopifyTokenExpiry(
 )
 
 /**
- * Why a code exchange or a refresh produced no token. For the exchange, two shapes because the callback answers them
- * differently: a refused code is the merchant's to redo (start the install again, a `4xx`), no answer is upstream
- * (a `502`). A refresh adds the two ways Shopify refuses one.
+ * Why a code exchange, a token exchange or a refresh produced no token. For the code exchange, two shapes because the
+ * callback answers them differently: a refused code is the merchant's to redo (start the install again, a `4xx`), no
+ * answer is upstream (a `502`). The token exchange has its own refusal, and a refresh adds the two ways Shopify refuses
+ * one.
  */
 sealed interface OAuthError {
   val message: String
@@ -76,6 +85,14 @@ sealed interface OAuthError {
   /** Shopify answered a `4xx`: the code was used, expired, or issued to another app. Only a new install fixes it. */
   data class CodeRejected(val httpStatus: Int) : OAuthError {
     override val message: String get() = "Shopify refused the authorization code (HTTP $httpStatus)"
+  }
+
+  /**
+   * Shopify refused the ID token in a token exchange (a `400` as documented, or another `4xx` but `408` and `429`):
+   * expired, or not issued for this app. Not retried: the page asks App Bridge for a fresh one.
+   */
+  data class IdTokenRejected(val httpStatus: Int) : OAuthError {
+    override val message: String get() = "Shopify refused the ID token (HTTP $httpStatus)"
   }
 
   /** No usable answer: a transport failure, a `5xx`, throttling, or a `2xx` body that is not a token. */

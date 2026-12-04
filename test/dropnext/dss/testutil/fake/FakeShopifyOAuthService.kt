@@ -37,6 +37,19 @@ class FakeShopifyOAuthService : ShopifyOAuthService, RecordingFake {
     return exchangeCodeResult
   }
 
+  /** What a token exchange answers: the complete grant, unless a test set another. */
+  var exchangeIdTokenResult: OAuthResult<ShopifyAccessGrant> = Success(completeGrant())
+  val exchangeIdTokenCalls: MutableList<RecordedIdTokenExchange> = CopyOnWriteArrayList()
+
+  /** Runs inside each token exchange once it is recorded: a test holds an exchange in flight with it. */
+  var whileExchangingIdToken: suspend () -> Unit = {}
+
+  override suspend fun exchangeIdToken(shop: ShopDomain, idToken: String): OAuthResult<ShopifyAccessGrant> {
+    exchangeIdTokenCalls.add(RecordedIdTokenExchange(shop, idToken))
+    whileExchangingIdToken()
+    return exchangeIdTokenResult
+  }
+
   /** What a refresh answers: a new pair, `shpat_fake_refreshed` and `shprt_fake_refreshed`, unless a test set a failure. */
   var refreshAccessTokenResult: OAuthResult<RefreshedShopifyToken> = Success(refreshedToken())
   val refreshAccessTokenCalls: MutableList<RecordedRefresh> = CopyOnWriteArrayList()
@@ -51,10 +64,15 @@ class FakeShopifyOAuthService : ShopifyOAuthService, RecordingFake {
     exchangeCodeResult = Success(completeGrant())
     refreshAccessTokenCalls.clear()
     refreshAccessTokenResult = Success(refreshedToken())
+    exchangeIdTokenCalls.clear()
+    exchangeIdTokenResult = Success(completeGrant())
+    whileExchangingIdToken = {}
   }
 }
 
 data class RecordedCodeExchange(val shop: ShopDomain, val code: String)
+
+data class RecordedIdTokenExchange(val shop: ShopDomain, val idToken: String)
 
 data class RecordedRefresh(val shop: ShopDomain, val refreshToken: ShopifyRefreshToken)
 

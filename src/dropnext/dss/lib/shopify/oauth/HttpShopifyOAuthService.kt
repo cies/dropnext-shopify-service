@@ -18,6 +18,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
 import io.ktor.http.isSuccess
 import io.ktor.http.parameters
 import java.net.URLEncoder
@@ -110,23 +111,54 @@ class HttpShopifyOAuthService(
    * again; it propagates to `StatusPages` and its `500` instead.
    */
   override suspend fun exchangeCode(shop: ShopDomain, code: String): OAuthResult<ShopifyAccessGrant> {
-    val url = "https://${shop.normalizedShopifyHost}${OutBoundShopifyOAuthPaths.adminOAuthAccessToken}"
     val form = parameters {
       append("client_id", clientId)
       append("client_secret", clientSecret.value)
       append("code", code)
       append("expiring", EXPIRING_OFFLINE_TOKEN)
     }
+    return grantFor(shop, form, "code exchange") { status -> OAuthError.CodeRejected(status.value) }
+  }
+
+  /**
+   * Shopify's token exchange, form-encoded as the code exchange is, with the same answer. The ID token goes to Shopify
+   * and nowhere else: a failure is logged by the caller with the shop and the status only.
+   */
+  override suspend fun exchangeIdToken(shop: ShopDomain, idToken: String): OAuthResult<ShopifyAccessGrant> {
+    val form = parameters {
+      append("client_id", clientId)
+      append("client_secret", clientSecret.value)
+      append("grant_type", TOKEN_EXCHANGE_GRANT_TYPE)
+      append("subject_token", idToken)
+      append("subject_token_type", ID_TOKEN_TYPE)
+      append("requested_token_type", OFFLINE_ACCESS_TOKEN_TYPE)
+      append("expiring", EXPIRING_OFFLINE_TOKEN)
+    }
+    return grantFor(shop, form, "token exchange") { status ->
+      val comeBackLater = status == HttpStatusCode.RequestTimeout || status == HttpStatusCode.TooManyRequests
+      if (comeBackLater) OAuthError.Transport("Shopify answered HTTP ${status.value}")
+      else OAuthError.IdTokenRejected(status.value)
+    }
+  }
+
+  /** Posts [form] to the shop's token endpoint: a `2xx` is a grant, a `4xx` what [refusal] makes of it, else no answer. */
+  private suspend fun grantFor(
+    shop: ShopDomain,
+    form: Parameters,
+    exchange: String,
+    refusal: (HttpStatusCode) -> OAuthError,
+  ): OAuthResult<ShopifyAccessGrant> {
+    val url = "https://${shop.normalizedShopifyHost}${OutBoundShopifyOAuthPaths.adminOAuthAccessToken}"
     return try {
       val response = httpClient.submitForm(url, formParameters = form) { accept(ContentType.Application.Json) }
-      val status = response.status.value
+      val status = response.status
       when {
-        response.status.isSuccess() -> tokenFrom(response).also(::logNonExpiringToken)
-        status in 400..499 -> Failure(OAuthError.CodeRejected(status))
-        else -> Failure(OAuthError.Transport("Shopify answered HTTP $status"))
+        status.isSuccess() -> tokenFrom(response).also { logNonExpiringToken(it, exchange) }
+        status.value in 400..499 -> Failure(refusal(status))
+        else -> Failure(OAuthError.Transport("Shopify answered HTTP ${status.value}"))
       }
     } catch (e: IOException) {
-      Failure(OAuthError.Transport(e.message ?: "OAuth code exchange failed"))
+      Failure(OAuthError.Transport(e.message ?: "OAuth $exchange failed"))
     }
   }
 
@@ -165,9 +197,9 @@ class HttpShopifyOAuthService(
     }
   }
 
-  private fun logNonExpiringToken(grant: OAuthResult<ShopifyAccessGrant>) {
+  private fun logNonExpiringToken(grant: OAuthResult<ShopifyAccessGrant>, exchange: String) {
     if (grant is Success && grant.value.expiry == null) {
-      log.error { "Shopify answered a non-expiring token to a code exchange that asked for an expiring one" }
+      log.error { "Shopify answered a non-expiring token to a $exchange that asked for an expiring one" }
     }
   }
 
@@ -232,6 +264,11 @@ class HttpShopifyOAuthService(
 }
 
 private const val REFRESH_TOKEN_GRANT_TYPE = "refresh_token"
+
+/** Shopify's token exchange (RFC 8693): an ID token in, the shop's offline Admin token out. */
+private const val TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange"
+private const val ID_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:id_token"
+private const val OFFLINE_ACCESS_TOKEN_TYPE = "urn:shopify:params:oauth:token-type:offline-access-token"
 
 /** Shopify's `error` in its `401` for a refresh token it will never take again. */
 private const val REFRESH_TOKEN_REFUSED_ERROR = "invalid_request"

@@ -68,7 +68,8 @@ A developer machine's `.env` can hold real Shopify app credentials and a staging
 other automation) must not:
 
 * start the service (`./gradlew run`, the container) or send requests to a running instance,
-* trigger the OAuth install (`/install`), which registers webhooks on the shop,
+* trigger the OAuth install (`/install`) or the embedded page's token exchange (`POST /app/install`), both of which
+  register webhooks on the shop,
 * call `PUT /stores/api-key`, `POST /sync-shipments-with-fulfillments` or `POST /tracking-update` on a real shop,
 * use `curl` (or any client) against a Shopify Admin API or a remote monolith with a real token.
 
@@ -132,7 +133,8 @@ a token.
 ```
 
 The service is stateless: no database, no migrations. Per-shop Shopify Admin tokens live in the in-memory
-`ShopTokenStore`, filled by the OAuth install or by the monolith through `PUT /stores/api-key`, with a lookup on the
+`ShopTokenStore`, filled by the install (the OAuth callback or the token exchange) or by the monolith through
+`PUT /stores/api-key`, with a lookup on the
 monolith (`GET /stores`) on a miss. `Config.from(env)` in `boot/config/Config.kt` is the one place that reads the
 environment (the variables are listed in `README.md`); a variable not read there is not a variable.
 
@@ -205,7 +207,9 @@ The full taxonomy is in `.claude/rules/error-handling.md`.
 # Security
 - **Inbound Shopify webhooks** are authenticated by the `X-Shopify-Hmac-Sha256` body signature
   (`ShopifyHmacVerifierService.verifyWebhook`, constant-time compare); the OAuth callback by its query-string HMAC
-  plus our signed `state`. The signature covers the body only, not the headers.
+  plus our signed `state`. The signature covers the body only, not the headers. The embedded page's query is signed as
+  the callback's is; `POST /app/install` by the ID token App Bridge issued (`verifyShopifyIdToken`: HS256 with the
+  client secret, the client id as audience, a minute's lifetime), which alone names the shop whose token is exchanged.
 - **Inbound monolith calls** are authenticated by `Authorization: Bearer <MONOLITH_TO_DSS_API_KEY>`, compared in constant time
   by the `bearer` provider behind `authenticate(MONOLITH_WEBHOOK_AUTH)` — a new monolith-facing route goes inside
   that block.

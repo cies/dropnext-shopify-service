@@ -1,6 +1,11 @@
 ---
 paths:
   - "src/dropnext/dss/handler/OAuthHandlers.kt"
+  - "src/dropnext/dss/handler/EmbeddedAppHandlers.kt"
+  - "src/dropnext/dss/workflow/embeddedAppStateOf.kt"
+  - "src/dropnext/dss/workflow/installShopByTokenExchange.kt"
+  - "src/dropnext/dss/lib/shopify/idtoken/**"
+  - "shopify.app.toml"
   - "src/dropnext/dss/workflow/installShop.kt"
   - "src/dropnext/dss/workflow/registerShopifyWebhooks.kt"
   - "src/dropnext/dss/presentation/**"
@@ -12,7 +17,8 @@ paths:
 
 Referenced from `CLAUDE.md` ("Where the subsystems are described").
 
-## OAuth install flow
+## OAuth install flow (the custom app)
+Staging's custom app installs through the authorization code grant; the public app has neither route (below).
 `GET /install?shop=…` redirects to Shopify's authorize URL with a signed `state` and the scopes of
 `ShopifyAccessScope` in `domain/` (hardcoded, never a setting: changing them takes a deploy either way).
 The monolith builds this link itself, `<DSS_BASE_URL>/install?shop=<subdomain>.myshopify.com`, and shows it as a
@@ -45,32 +51,60 @@ It is styled as the monolith's e-mails are, with one style sheet and no inline `
 `src/resources/dropnext-logo.svg`, is a copy of the monolith's `src/resources/static/images/logos/dropnext-logo.svg`,
 replaced together with it.
 Failures in this flow are plain-text errors (`respondTextError`), not JSON.
+`/install` and the callback answer `frame-ancestors 'none'`, refusals included: they are only opened at the top level.
 
 ## The public app (`SHOPIFY_APP_CUSTOM` absent or `false`)
-Installs start on the app's App Store listing, never on a typed domain. Shopify opens `GET /app` (`EmbeddedAppHandlers`,
-the app's `application_url`) in the shop's admin with a signed query, verified as the OAuth callback is and refused
-(`401`) when older than `EMBEDDED_APP_REQUEST_MAX_AGE`. `embeddedAppStateOf` decides what it shows, in this order: a
-pending installation (`GET /pending-installations`) awaits its claim, also for a shop that has a store (a reinstall, a
-re-authorization), since the monolith deletes the row once a store takes it over: the page links to the retailer
-portal's `OutBoundMonolithPortalPaths.createShopifyStore` in a new tab, with a shop link token minted for this load
-(`StoreFormLink`, `signShopLinkToken`, `SHOPIFY_SHOP_LINK_KEY`, valid `SHOP_LINK_TOKEN_LIFETIME`); a store of the
-monolith whose token resolves with no scope missing is connected (a link to the retailer portal in a new tab, and the
-checks in a `<details>`); anything else leaves the iframe for `/install?shop=` with its one inline script, allowed by
-its hash; a monolith or Shopify that cannot be asked is a `503` page, never an OAuth on a guess. Every answer carries
-`frame-ancestors` for the shop and `admin.shopify.com` (the `401`, which has no verified shop, `admin.shopify.com`
-alone, so the merchant reads it inside the admin), `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
-The callback then runs `installShop` with `holdAsPendingInstallation`: the identity with the shop's name and country,
-`PUT /pending-installations` instead of `PUT /stores/api-key`, the webhooks, no product count, and the token dropped
-from the `ShopTokenStore` once the steps are done. The cache holds only a token a store holds: a retailer may discard
-the install in the portal, which nobody tells this service of. Once claimed, the monolith's lookup answers the token. Once the monolith holds
-the install, the browser is redirected to the app in the shop's admin (`adminAppUrl`), as Shopify asks of an app after
-the grant, where the embedded page links on to DropNext; otherwise the install page says the store could not be added.
-`/install` and the callback answer `frame-ancestors 'none'`, refusals included: they are only opened at the top level.
+Installs start on the app's App Store listing, never on a typed domain, and Shopify installs the app itself (managed
+installation): it grants the scopes of `shopify.app.toml`, which `ShopifyAccessScopeTest` keeps equal to
+`ShopifyAccessScope`, and asks a merchant to approve added ones the next time they open the app. No code grant runs, so
+`/install` and `/oauth/callback` answer the public app a `404`; the TOML's `[auth] redirect_urls` still names the
+callback until `shopify app deploy` shows whether Shopify requires an entry. The token comes from the embedded page.
+
+Shopify opens `GET /app` (`EmbeddedAppHandlers`, the app's `application_url`) in the shop's admin with a signed query,
+verified as the OAuth callback is and refused (`401`) when older than `EMBEDDED_APP_REQUEST_MAX_AGE`.
+`embeddedAppStateOf` decides what it shows, in this order: a pending installation (`GET /pending-installations`) awaits
+its claim, also for a shop that has a store (a reinstall, a re-authorization), since the monolith deletes the row once
+a store takes it over: the page links to the retailer portal's `OutBoundMonolithPortalPaths.createShopifyStore` in a
+new tab, with a shop link token minted for this load (`StoreFormLink`, `signShopLinkToken`, `SHOPIFY_SHOP_LINK_KEY`,
+valid `SHOP_LINK_TOKEN_LIFETIME`); a store of the monolith whose token resolves with no scope missing is connected (a
+link to the retailer portal in a new tab, and the checks in a `<details>`); anything else needs an install
+(`EmbeddedAppState.Install`, with its `InstallReason`); a monolith or Shopify that cannot be asked is a `503` page,
+never an exchange on a guess. Shopify's `401` or `403` for the store's token is an answer, not a failure to ask: the
+token will not do (a `403` is what a store installed through another app gets). Every answer carries `frame-ancestors`
+for the shop and `admin.shopify.com` (the `401`, which has no verified shop, `admin.shopify.com` alone, so the merchant
+reads it inside the admin), `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+
+The install page runs one inline script (`embeddedAppInstallScript`, allowed by its hash): it asks App Bridge for an ID
+token (`shopify.idToken()`) and posts it as `Authorization: Bearer` to `POST /app/install`, then reloads on success.
+That route verifies the ID token (`verifyShopifyIdToken` in `lib/shopify/idtoken/`: HS256 with the client secret, `aud`
+the client id, `exp` and `nbf` with `ID_TOKEN_CLOCK_SKEW`, `iss` and `dest` on one `*.myshopify.com` host, which is the
+shop; a refusal is a `401` whose reason only the log names) and runs `installShopByTokenExchange`: under a per-shop lock
+(`ShopInstallLocks`), it decides again with `embeddedAppStateOf` and exchanges nothing unless the shop needs an install.
+Shopify keeps one current token per app and shop and a new one retires the old, so a replayed or doubled request must
+never exchange away a working store's token. Then Shopify's token exchange (`ShopifyOAuthService.exchangeIdToken`,
+form-encoded, `expiring=1`; a refused ID token is `OAuthError.IdTokenRejected` and a `401`, the page asks for a fresh
+one), and `installShop`:
+- **onto the store** (`PUT /stores/api-key`) for `GRANT_INCOMPLETE`, a store whose token worked but lacked a scope: the
+  exchange just retired that token, so the new one cannot wait for a claim;
+- **held for a retailer** (`holdAsPendingInstallation`) for every other reason: no store, no token, a token Shopify
+  refuses. A shop can change hands after an uninstall, so a reinstall is confirmed by a signed-in retailer user.
+  The hold sends the identity with the shop's name and country, `PUT /pending-installations`, the webhooks, no product
+  count, and drops the token from the `ShopTokenStore` once the steps are done: the cache holds only a token a store
+  holds, as a retailer may discard the install in the portal, which nobody tells this service of. Once claimed, the
+  monolith's lookup answers the token.
+
+It answers `{"state": "awaiting_claim" | "connected" | "grant_incomplete"}` (the last, a store whose new grant still
+lacks a scope, makes the page say so rather than reload into another exchange), `502` when Shopify or the monolith did
+not do its part, `503` when the state could not be asked. Two instances may each exchange once at the same time: the
+later token is the one Shopify keeps, and the hold that sees a pending installation appear during its exchange logs a
+warning.
+
 `GET /admin-app?shop=` redirects (`302`) to the app in the shop's admin, `https://<shop>/admin/apps/<client id>`: the
 monolith's way into the app (its reconnect link, and where a saved store lands), as only this service knows the client
 id. The monolith builds the link itself, `<DSS_BASE_URL>/admin-app?shop=<subdomain>.myshopify.com`, and its document
 does not describe the route, so this paragraph is its description; the shop is validated as `/install` validates it.
-With `SHOPIFY_APP_CUSTOM=true`, `/app` and `/admin-app` are a `404` and the callback is the one described above.
+With `SHOPIFY_APP_CUSTOM=true`, `/app`, `/app/install` and `/admin-app` are a `404`, and the custom app installs
+through the code grant described above.
 
 ## Shopify app distribution
 Staging's Shopify app is custom-distributed, not public: it is not in the App Store, listed or unlisted. Several things this

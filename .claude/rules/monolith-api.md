@@ -65,7 +65,8 @@ what the run changed (`added`, `updated`, `repointed`, `not_applied`, `failed`, 
 and delete nothing, a `403` on both routes when the grant does not reach the subscriptions, or a `401` when Shopify
 rejects the token. It never touches the token.
 
-The other inbound routes are the OAuth pair (`/install`, `/oauth/callback`) and the diagnostics endpoints (`/`,
+The other inbound routes are the custom app's OAuth pair (`/install`, `/oauth/callback`), the public app's embedded
+page (`/app`, `POST /app/install`, `/admin-app`; see `.claude/rules/oauth-install.md`) and the diagnostics endpoints (`/`,
 `/health`, `/api`, `/api/redirect-url`); all of them are constants in `path/Paths.kt`. `/health` answers
 `503` with `status=warming_up` until the warm-up is done (see `.claude/rules/runtime.md`) and `200` with `status=ok`
 after; it is the one route the readiness gate touches.
@@ -106,8 +107,8 @@ the monolith change (see `../CLAUDE.md`, "Cross-repo couplings").
   The monolith answers `200` once it recorded the request (a redelivery with the first recording's ids). Unlike every
   other forward, any failure is answered `502`, a `400` included: a privacy request is never acknowledged unrecorded.
 
-- `putPendingInstallation` (`PUT /pending-installations`) hands over the public app's install from the OAuth callback;
-  anything but a `200` fails the install, and the browser is not redirected. `getPendingInstallation`
+- `putPendingInstallation` (`PUT /pending-installations`) hands over the public app's install from the embedded page's
+  token exchange (`POST /app/install`); anything but a `200` fails the install, which the page then says. `getPendingInstallation`
   (`GET /pending-installations?shopify_subdomain=`) is the embedded page's question; only the monolith's own `404` is
   "none", a router's is no answer.
 

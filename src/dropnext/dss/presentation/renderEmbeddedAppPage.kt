@@ -22,39 +22,60 @@ import kotlinx.html.title
 import kotlinx.html.unsafe
 import kotlinx.html.h1
 import kotlinx.html.code
+import kotlinx.html.id
+import kotlinx.html.noScript
 
 
 /** Shopify's App Bridge, which an App Store app loads before any other script. */
 const val APP_BRIDGE_SCRIPT_URL = "https://cdn.shopify.com/shopifycloud/app-bridge.js"
 
 /**
- * The one script of ours on the embedded page: it leaves the admin's iframe for [installUrl], as Shopify documents for an
- * external page. The page's content security policy allows it by its hash, so it is rendered exactly as this returns it.
- * [installUrl] is built from our own base URL and a shop domain that parsed, so it holds no quote to escape.
+ * The one script of ours on the embedded page, for a shop without a usable token: it asks App Bridge for an ID token
+ * and posts it to [installPath], which exchanges it for the shop's token. On success the page reloads and shows what the
+ * shop is now; otherwise it says what to do, with the answer's trace id. A path, not a URL: the page and the route share
+ * an origin, and a cross-origin `fetch` with an `Authorization` header would need CORS.
+ * The page's content security policy allows the script by its hash, so it is rendered exactly as this returns it.
+ * [installPath] is our own constant, so it holds no quote to escape.
  */
-fun embeddedAppOAuthScript(installUrl: String): String = "open('$installUrl', '_top')"
+fun embeddedAppInstallScript(installPath: String): String = """
+  const status = document.getElementById("install-status");
+  const say = (text) => { status.textContent = text; };
+  const install = (idToken) => fetch("$installPath", { method: "POST", headers: { Authorization: "Bearer " + idToken } })
+    .then((response) => response.ok
+      ? response.json().then((answer) => answer.state === "grant_incomplete" ? say("$GRANT_INCOMPLETE_TEXT") : location.reload())
+      : say(response.status === 401 ? "$REOPEN_TEXT" : "$NOT_CONNECTED_TEXT" + (response.headers.get("X-Trace-Id") || "none")))
+    .catch(() => say("$UNREACHABLE_TEXT"));
+  Promise.resolve().then(() => shopify.idToken()).then(install, () => say("$OUTSIDE_ADMIN_TEXT"));
+""".trimIndent()
+
+private const val GRANT_INCOMPLETE_TEXT = "Shopify has not granted DropNext all the access it needs. " +
+  "Approve the update Shopify asks for, then open the app again."
+private const val REOPEN_TEXT = "Open the app from your Shopify admin again."
+private const val NOT_CONNECTED_TEXT =
+  "DropNext could not connect the store. Please open the app again in a few minutes. Reference for support: "
+private const val UNREACHABLE_TEXT = "DropNext cannot be reached right now. Please open the app again in a few minutes."
+private const val OUTSIDE_ADMIN_TEXT = "Open DropNext from your Shopify admin: this page works only there."
 
 /**
- * The page Shopify shows in the shop's admin when the merchant opens the DropNext app, and where the OAuth callback lands
- * after the grant. It says whether the shop is connected to DropNext, links an install nobody claimed yet to
- * [storeFormUrl] (the retailer portal's page that adds the store), or sends the browser to OAuth when it has no usable
- * token. No script of ours runs on it but the
- * one line that leaves the iframe, and it uses no cookies and no local storage, so it works in an iframe whose
- * third-party cookies are blocked. [appClientId] is the app's, which App Bridge reads from its meta tag.
+ * The page Shopify shows in the shop's admin when the merchant opens the DropNext app. It says whether the shop is
+ * connected to DropNext, links an install nobody claimed yet to [storeFormUrl] (the retailer portal's page that adds
+ * the store), or gets the shop a token through [installPath] when it has no usable one. No script of ours runs on it
+ * but that one, and it uses no cookies and no local storage, so it works in an iframe whose third-party cookies are
+ * blocked. [appClientId] is the app's, which App Bridge reads from its meta tag.
  */
 fun renderEmbeddedAppPage(
   state: EmbeddedAppState,
   shop: ShopDomain,
   appClientId: String,
   portalUrl: String,
-  installUrl: String,
+  installPath: String,
   storeFormUrl: String,
   traceId: String?,
 ): String {
   val heading = when (state) {
     is EmbeddedAppState.Connected -> "Connected to DropNext"
     EmbeddedAppState.AwaitingClaim -> "Finish connecting to DropNext"
-    EmbeddedAppState.StartOAuth -> "Connecting to DropNext"
+    is EmbeddedAppState.Install -> "Connecting to DropNext"
     EmbeddedAppState.Unavailable -> "The status cannot be shown right now"
   }
   return StringBuilder("<!DOCTYPE html>\n").appendHTML().html {
@@ -70,9 +91,6 @@ fun renderEmbeddedAppPage(
       title { +heading }
       link(rel = "stylesheet", href = INTER_STYLESHEET)
       style { unsafe { raw(STYLE_SHEET) } }
-      if (state == EmbeddedAppState.StartOAuth) {
-        script { unsafe { raw(embeddedAppOAuthScript(installUrl)) } }
-      }
     }
     body {
       div("card") {
@@ -81,7 +99,7 @@ fun renderEmbeddedAppPage(
         when (state) {
           is EmbeddedAppState.Connected -> connected(state, shop, portalUrl)
           EmbeddedAppState.AwaitingClaim -> awaitingClaim(shop, storeFormUrl)
-          EmbeddedAppState.StartOAuth -> startOAuth(installUrl)
+          is EmbeddedAppState.Install -> install(shop, installPath)
           EmbeddedAppState.Unavailable -> unavailable()
         }
         if (traceId != null && state == EmbeddedAppState.Unavailable) {
@@ -144,15 +162,14 @@ private fun FlowContent.awaitingClaim(shop: ShopDomain, storeFormUrl: String) {
   p { +"The link expires after a few minutes: open the app again for a fresh one." }
 }
 
-private fun FlowContent.startOAuth(installUrl: String) {
-  p { +"Shopify asks you to approve DropNext's access to this store first." }
+private fun FlowContent.install(shop: ShopDomain, installPath: String) {
   p {
-    +"Nothing happens? "
-    a(href = installUrl) {
-      target = "_top"
-      +"Continue to Shopify's approval"
-    }
+    id = "install-status"
+    +"Connecting ${shop.normalizedShopifyHost} to DropNext…"
   }
+  noScript { p { +"This page needs JavaScript to connect the store." } }
+  // After the element it writes to, and after App Bridge, which `<head>` loads first.
+  script { unsafe { raw(embeddedAppInstallScript(installPath)) } }
 }
 
 private fun FlowContent.unavailable() {

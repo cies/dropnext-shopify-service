@@ -91,17 +91,10 @@ fun renderOAuthInstallPage(
   report: ShopInstallReport,
   portalUrl: String,
   traceId: String?,
-  /**
-   * The public app's install, which the monolith holds until a retailer adds the store: the page is only shown when
-   * that failed, and it says the store could not be added rather than that a connection could not be saved.
-   */
-  appStoreInstall: Boolean = false,
 ): String {
   val outcome = report.outcome()
   val shopHost = report.shop.normalizedShopifyHost
-  val heading =
-    if (appStoreInstall && outcome == ShopInstallOutcome.NotSaved) "DropNext could not add $shopHost"
-    else headingOf(outcome, shopHost)
+  val heading = headingOf(outcome, shopHost)
   return StringBuilder("<!DOCTYPE html>\n").appendHTML().html {
     lang = "en"
     head {
@@ -119,8 +112,7 @@ fun renderOAuthInstallPage(
       div("card") {
         img(alt = "DropNext", src = logoDataUri, classes = "logo")
         h1 { +heading }
-        if (appStoreInstall && outcome == ShopInstallOutcome.NotSaved) renderAppStoreNotSaved()
-        else renderMerchantPart(outcome, report)
+        renderMerchantPart(outcome, report)
         p("actions") { a(href = portalUrl, classes = "button") { +"Continue to DropNext" } }
         details {
           if (outcome != ShopInstallOutcome.Connected) open = true
@@ -142,18 +134,6 @@ fun renderOAuthInstallPage(
       }
     }
   }.toString()
-}
-
-private fun FlowContent.renderAppStoreNotSaved() {
-  div("notice notice-bad") {
-    p { +"Shopify approved the app, but DropNext could not add the store." }
-    p { +"Please open the DropNext app in your Shopify admin again in a few minutes." }
-    p {
-      +"If that does not help, contact DropNext support at "
-      supportLink()
-      +", and mention the reference below."
-    }
-  }
 }
 
 private fun headingOf(outcome: ShopInstallOutcome, shopHost: String): String =
@@ -316,7 +296,7 @@ private fun FlowContent.renderMonolithPersistBlock(outcome: MonolithPersistOutco
     MonolithPersistOutcome.HeldForClaim -> p {
       classes = setOf("status-ok")
       strong { +"Install held by the monolith" }
-      +" until a retailer adds the store, and cached in memory."
+      +" until a retailer adds the store."
     }
 
     is MonolithPersistOutcome.Failed -> p {

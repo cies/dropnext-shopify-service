@@ -3,19 +3,22 @@
 # https://shopify.dev/docs/apps/build/cli-for-apps/app-configuration
 
 # The public app's client id, from the Partner Dashboard once the app exists: not a secret, but no value is known yet.
-client_id = "REPLACE_WITH_THE_PUBLIC_APP_CLIENT_ID"
+client_id = "a956a652cf72cd7f7e2bed73844dd0c4"
 name = "DropNext"
-# The DSS's embedded page (`Paths.app`): it tells the merchant whether the shop is connected, or starts OAuth.
+# The DSS's embedded page (`Paths.app`): it tells the merchant whether the shop is connected, or gets it a token by
+# Shopify's token exchange (`POST /app/install`).
 application_url = "https://dss.dropnext.com/app"
 embedded = true
 
 [access_scopes]
-# The DSS sends its own scopes (`ShopifyAccessScope`) in the authorize URL. Without this flag Shopify installs the app
-# with the scopes below itself, and the DSS's callback never runs. Listed for the record; keep them equal.
-use_legacy_install_flow = true
+# Shopify installs the app with these scopes itself (managed installation), and asks a merchant who has the app to
+# approve any added here the next time they open it. Equal to `ShopifyAccessScope`, which `ShopifyAccessScopeTest`
+# checks: the DSS reads the grant against that list.
 scopes = "read_products,read_orders,write_merchant_managed_fulfillment_orders,write_third_party_fulfillment_orders,write_fulfillments"
 
 [auth]
+# Nothing redirects here any more: managed installation runs no code grant, and the DSS answers the public app's
+# callback a `404`. Kept until `shopify app deploy` shows whether Shopify requires an entry.
 redirect_urls = ["https://dss.dropnext.com/oauth/callback"]
 
 [webhooks]
